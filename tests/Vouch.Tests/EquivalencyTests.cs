@@ -1525,6 +1525,19 @@ public class EquivalencyTests
     }
 
     [Fact]
+    public void Safe_only_type_without_its_safe_member_is_compared_with_Equals_and_reads_nothing()
+    {
+        var subject = new ValueTaskWithoutIsCompleted();
+        var expected = new ValueTaskWithoutIsCompleted();
+
+        var failure = Record.Exception(() => subject.Should().BeEquivalentTo(expected));
+
+        Assert.Equal(0, subject.Reads() + expected.Reads());
+        Assert.IsType<VouchException>(failure);
+        subject.Should().BeEquivalentTo(subject);
+    }
+
+    [Fact]
     public void ComparingByMembers_rejects_scalars_and_collections()
     {
         var options = new EquivalencyOptions<EqPerson>(EquivalencyOptions.Default);

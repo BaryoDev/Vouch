@@ -5,6 +5,7 @@
 ### Fixed
 
 - A failure message that prints a `Task`, `ValueTask` or `Lazy<T>` keeps its safe member (`Status`, `IsCompleted`, `IsValueCreated`) in a trimmed or Native AOT app, and prints the type name alone if that member is missing anyway. Before, a missing member made the message read every public property, so a pending `Task<T>` could block on `Result` and a `Lazy<T>` could run its factory (#52). Under Native AOT these values printed as `Task<Int32> { }`; they now print `Task<Int32> { Status = WaitingForActivation }`.
+- `BeEquivalentTo` compares a `Task`, `ValueTask` or `Lazy<T>` with `Equals` whether or not trimming left its safe member, so it no longer reads `Result` or `Value` when that member is missing (#52).
 
 ## 0.4.0
 

@@ -552,8 +552,8 @@ internal static class Formatter
         return declaring is not null && declaring != typeof(object) && declaring != typeof(ValueType);
     }
 
-    [RequiresUnreferencedCode(TrimMessages.Members)]
-    internal static bool IsSafeOnly(Type type) => SafeMembers(type) is not null;
+    // By type alone, so equivalency classifies these the same way whether or not trimming left the safe member.
+    internal static bool IsSafeOnly(Type type) => SafeMemberName(type) is not null;
 
     internal static bool IsAnonymous(Type type) =>
         type.IsDefined(typeof(CompilerGeneratedAttribute), false) && type.Name.Contains("AnonymousType", StringComparison.Ordinal);
