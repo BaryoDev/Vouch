@@ -226,8 +226,10 @@ Targets: 0 bytes on passing value type, string and bool assertions, and `BeEquiv
 | Passing `int Be` | 0.58 ns, 0 B | 131.6 ns, 1,072 B |
 | Passing `string Be` | 2.83 ns, 0 B | 503.4 ns, 3,120 B |
 | `BeEquivalentTo`, one record | 865 ns, 960 B | 29.2 us, 106,426 B |
-| `BeEquivalentTo`, 100 records reordered | 142.6 us, 87.6 KB | 1,085 ms, 1.76 GB |
-| `BeEquivalentTo`, 1,000 rows reordered | 54.2 ms, 24.1 MB | 5,667 ms, 10.5 GB |
+| `BeEquivalentTo`, 100 records reordered | 142.6 us, 87,648 B | 1,085 ms, 1,758,949,096 B |
+| `BeEquivalentTo`, 1,000 rows reordered | 54.2 ms, 24,122,264 B | 5,667 ms, 10,457,191,256 B |
+
+The Vouch `BeEquivalentTo` memory figures were measured on 2026-12-08 with the short job. The Vouch `BeEquivalentTo` times were last updated on 2026-11-06 (#45) and were not measured again.
 
 Full tables in [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
 

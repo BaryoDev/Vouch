@@ -4,7 +4,7 @@
 
 ### Changed
 
-- `BeEquivalentTo` no longer builds its table of compared pairs for graphs of small objects (#48). One record allocates 960 B, down from 1,600 B, and 100 reordered records 87,648 B, down from 165,312 B. A shared subgraph is still compared once when comparing it again would cost 16 nested comparisons or more, and a smaller one is compared again each time it is reached.
+- `BeEquivalentTo` creates its table of compared pairs only when it is needed (#48). One record allocates 960 B, down from 1,600 B, and 100 reordered records 87,648 B, down from 165,312 B. A shared pair is still compared once when it is large, or when it is reached again before 17 other small pairs have finished. Large is a count of 16 or more: one for the pair, one for each object, collection and dictionary inside it, and one for each of their items and entries. A small shared pair that is reached less often than that is compared again each time.
 
 ## 0.4.0
 

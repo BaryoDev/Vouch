@@ -2,7 +2,7 @@
 
 Vouch against FluentAssertions 8.3.0, BenchmarkDotNet 0.15.8, default job, memory diagnoser on.
 
-Full run on 2026-10-19. Both targets met.
+Full run on 2026-10-19. Both targets met. The Vouch allocated column for `BeEquivalentTo` was measured again on 2026-12-08 with the short job, on macOS 27.2.1. Every other figure is from the full run.
 
 ## Machine
 
@@ -21,7 +21,7 @@ Passing assertions: `int Be`, `string Be`, `HaveCount` and `Contain` on a 100 it
 - 0 bytes on passing value type, string and bool asserts.
 - `BeEquivalentTo` at least 5 times faster and 5 times less memory than FluentAssertions 8.3.0.
 
-Both met. Passing `int Be` and `string Be` allocate 0 bytes. `bool` has no benchmark of its own; it goes through the same value type path as `int`. `HaveCount` and `Contain` allocate 40 bytes, the collection wrapper. `BeEquivalentTo` is 37 to 7,617 times faster and uses 111 to 19,719 times less memory.
+Both met. Passing `int Be` and `string Be` allocate 0 bytes. `bool` has no benchmark of its own; it goes through the same value type path as `int`. `HaveCount` and `Contain` allocate 40 bytes, the collection wrapper. `BeEquivalentTo` is 37 to 7,617 times faster and uses 111 to 20,068 times less memory.
 
 ## Passing assertions
 
@@ -38,7 +38,7 @@ Both met. Passing `int Be` and `string Be` allocate 0 bytes. `bool` has no bench
 | Case | Vouch | FluentAssertions | Faster | Vouch allocated | FluentAssertions allocated | Less memory |
 |---|---:|---:|---:|---:|---:|---:|
 | One record | 796 ns | 29.2 us | 37x | 960 B | 106,426 B | 111x |
-| 100 records, reverse order | 142.5 us | 1,085 ms | 7,617x | 89,200 B | 1,758,949,096 B | 19,719x |
-| 1,000 rows, reverse order | 49.0 ms | 5,667 ms | 116x | 24,122,008 B | 10,457,191,256 B | 434x |
+| 100 records, reverse order | 142.5 us | 1,085 ms | 7,617x | 87,648 B | 1,758,949,096 B | 20,068x |
+| 1,000 rows, reverse order | 49.0 ms | 5,667 ms | 116x | 24,122,264 B | 10,457,191,256 B | 434x |
 
 Means from BenchmarkDotNet. The raw reports are written to `BenchmarkDotNet.Artifacts/results/`, which is not committed.
