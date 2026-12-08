@@ -730,6 +730,17 @@ public class FormatterConfigurationTests
         Assert.Equal("(<threw InvalidOperationException>, 1)", Formatter.Format((new BadToString(), 1)));
     });
 
+    // The 200 character cut is for an item that prints as one text. An item the formatter writes keeps the formatter's
+    // own limits, so it prints what it prints outside a tuple.
+    [Fact]
+    public void Tuple_item_written_by_the_formatter_is_not_cut_as_a_whole() => Isolated(() =>
+    {
+        var list = new List<string> { new('a', 150), new('b', 150) };
+        Assert.Equal(308, Formatter.Format(list).Length);
+        Assert.Equal("(" + Formatter.Format(list) + ")", Formatter.Format(ValueTuple.Create(list)));
+        Assert.Equal("(" + new string('a', 200) + "... (100 more chars), 1)", Formatter.Format((new string('a', 300), 1)));
+    });
+
     public class Boxed(object value) : Tuple<object>(value);
 
     public class Chained(object rest) : Tuple<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, rest);
