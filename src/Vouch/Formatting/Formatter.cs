@@ -206,9 +206,17 @@ internal static class Formatter
             {
                 WriteSequence(sb, enumerable, depth, state);
             }
-            else if (SafeMemberName(type) is not null)
+            else if (SafeMember(type) is not null)
             {
-                WriteSafeOnly(sb, value, type, depth, state, PrintSafeMembers(type));
+                if (PrintSafeMembers(type) is { } safe)
+                {
+                    WriteObject(sb, value, type, depth, state, safe);
+                }
+                else
+                {
+                    // The safe member is gone (trimming). The other members can block or run a factory, so none is read.
+                    sb.Append(TypeName(type));
+                }
             }
             else if (!PrintIsRecord(type) && !IsAnonymous(type) && OverridesToString(type))
             {
@@ -495,22 +503,10 @@ internal static class Formatter
         sb.Append(" }");
     }
 
-    // safe is null when the lookup did not find the safe member (trimming). The other members can block or run a factory, so none is read.
-    internal static void WriteSafeOnly(StringBuilder sb, object value, Type type, int depth, FormatState state, MemberGetter[]? safe)
-    {
-        if (safe is null)
-        {
-            sb.Append(TypeName(type));
-            return;
-        }
-
-        WriteObject(sb, value, type, depth, state, safe);
-    }
-
-    // The one member that is safe to read on a type whose other members block (Task<T>.Result) or run code (Lazy<T>.Value).
-    // Only the type of a value can match: a Task, ValueTask, ValueTask<T>, or a Lazy<T> and its subclasses.
-    // Arrays, pointers, by-ref types, open generic types and generic parameters never do.
-    private static string? SafeMemberName(Type type)
+    // The one member that is safe to read on a type whose other members block (Task<T>.Result) or run code (Lazy<T>.Value),
+    // and the type that declares it. Only the type of a value can match: a Task, ValueTask, ValueTask<T>, or a Lazy<T>,
+    // and subclasses of Task and Lazy<T>. Arrays, pointers, by-ref types, open generic types and generic parameters never do.
+    private static (Type Declaring, string Name)? SafeMember(Type type)
     {
         if (type.HasElementType || type.ContainsGenericParameters)
         {
@@ -519,25 +515,33 @@ internal static class Formatter
 
         if (typeof(Task).IsAssignableFrom(type))
         {
-            return nameof(Task.Status);
+            return (typeof(Task), nameof(Task.Status));
         }
 
         if (type == typeof(ValueTask) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>)))
         {
-            return nameof(ValueTask.IsCompleted);
+            return (type, nameof(ValueTask.IsCompleted));
         }
 
         for (var current = type; current is not null; current = current.BaseType)
         {
             if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(Lazy<>))
             {
-                return "IsValueCreated";
+                return (current, "IsValueCreated");
             }
         }
 
         return null;
     }
 
+    /// <summary>
+    /// For tests only: makes the lookup in <see cref="SafeMembers"/> find nothing on the current thread,
+    /// which is what trimming does when it removes the safe member.
+    /// </summary>
+    [ThreadStatic]
+    internal static bool SafeMemberLookupFails;
+
+    // The member is looked up on the type that declares it, so a subclass that hides it with another member does not matter.
     [RequiresUnreferencedCode(TrimMessages.Members)]
     [DynamicDependency(nameof(Task.Status), typeof(Task))]
     [DynamicDependency(nameof(ValueTask.IsCompleted), typeof(ValueTask))]
@@ -545,8 +549,12 @@ internal static class Formatter
     [DynamicDependency("IsValueCreated", typeof(Lazy<>))]
     private static MemberGetter[]? SafeMembers(Type type)
     {
-        var name = SafeMemberName(type);
-        var property = name is null ? null : type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+        if (SafeMember(type) is not { } member || SafeMemberLookupFails)
+        {
+            return null;
+        }
+
+        var property = member.Declaring.GetProperty(member.Name, BindingFlags.Public | BindingFlags.Instance);
         return property is null ? null : [new MemberGetter(property)];
     }
 
@@ -567,7 +575,7 @@ internal static class Formatter
     }
 
     // By type alone, so equivalency classifies these the same way whether or not trimming left the safe member.
-    internal static bool IsSafeOnly(Type type) => SafeMemberName(type) is not null;
+    internal static bool IsSafeOnly(Type type) => SafeMember(type) is not null;
 
     internal static bool IsAnonymous(Type type) =>
         type.IsDefined(typeof(CompilerGeneratedAttribute), false) && type.Name.Contains("AnonymousType", StringComparison.Ordinal);

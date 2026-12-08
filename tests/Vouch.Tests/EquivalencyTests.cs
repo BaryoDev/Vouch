@@ -1624,6 +1624,45 @@ public class EquivalencyTests
         Assert.Equal(0, runs);
     }
 
+    // ShapeOf remembers a type's kind for the whole process. These two are compared by no other test,
+    // so what the next tests see depends on them alone.
+    private sealed class OnlyHereLazy(Func<int> factory) : Lazy<int>(factory);
+
+    private sealed class OnlyHereTask() : Task<int>(() => 1);
+
+    [Fact]
+    public void Safe_only_types_are_classified_the_same_when_the_safe_member_was_not_found()
+    {
+        foreach (var type in new[] { typeof(Task<int>), typeof(ValueTask<int>), typeof(Lazy<int>), typeof(Lazy<int, string>) })
+        {
+            Assert.Equal(TypeKind.Equatable, FormatterTests.WithoutSafeMembers(() => MemberCache.Classify(type)));
+        }
+    }
+
+    [Fact]
+    public void Lazy_whose_safe_member_was_not_found_is_compared_with_Equals_and_its_factory_does_not_run()
+    {
+        var runs = 0;
+        var subject = new OnlyHereLazy(() => ++runs);
+        var expected = new OnlyHereLazy(() => ++runs);
+
+        var failure = FormatterTests.WithoutSafeMembers(() => Record.Exception(() => subject.Should().BeEquivalentTo(expected)));
+
+        Assert.Equal(0, runs);
+        Assert.Contains("was OnlyHereLazy, expected OnlyHereLazy", Assert.IsType<VouchException>(failure).Message);
+    }
+
+    [Fact]
+    public async Task Unfinished_task_whose_safe_member_was_not_found_is_compared_with_Equals_and_does_not_block()
+    {
+        // The task is never started, so reading Result would block for good.
+        var compare = Task.Run(() => FormatterTests.WithoutSafeMembers(
+            () => Record.Exception(() => new OnlyHereTask().Should().BeEquivalentTo(new OnlyHereTask()))));
+        var finished = await Task.WhenAny(compare, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(compare, finished);
+        Assert.Contains("was OnlyHereTask, expected OnlyHereTask", Assert.IsType<VouchException>(await compare).Message);
+    }
+
     [Fact]
     public void Type_that_looks_like_ValueTask_by_name_is_compared_by_members()
     {
