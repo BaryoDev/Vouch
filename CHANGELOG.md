@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.
+
+### Security
+
+- A failure message stops below `MaxDepth` for nested `KeyValuePair`, `Tuple`, `ValueTuple` and `DictionaryEntry` values, and for a class that derives from `System.Tuple` unless it overrides `ToString`. Before, these had no depth limit: 1,000 nested pairs printed 1,000 levels although `MaxDepth` is 3, and deeply nested pairs, tuples or entries overflowed the stack and killed the test process (20,000 pairs were enough). A pair, tuple or entry that sits exactly at `MaxDepth` prints as before, so `Lines = [(a, 1)]` inside a list of orders still shows the line. One level further down it prints `{...}`, `(...)` or `[...]`.
 
 ### Fixed
 
@@ -8,7 +14,6 @@
 - `BeEquivalentTo` compares a `Task`, `ValueTask` or `Lazy<T>` with `Equals` whether or not trimming left its safe member, so it no longer reads `Result` or `Value` when that member is missing (#52).
 - `BeEquivalentTo` on a `Lazy<T>` subclass, such as `Lazy<T, TMetadata>`, no longer reads `Value`, so it does not run the factory. It compares the two with `Equals`, as it does for `Lazy<T>`, so two separate lazies that would produce equal values are no longer equivalent. A failure message prints such a value as `Lazy<Int32, String> { IsValueCreated = false }`, with the `IsValueCreated` that `Lazy<T>` declares; before, it printed what `Lazy<T>.ToString()` returns (#52).
 - A `Task` subclass that hides `Status` with a property of another type gets a verdict from `BeEquivalentTo`, and a failure message prints the task's own `Status`. Before, `BeEquivalentTo` threw `AmbiguousMatchException` and the message printed `<threw AmbiguousMatchException>`. `ComparingByMembers<T>()` for such a subclass no longer throws either: as for any task, it reads every member, `Result` included (#52).
-- A failure message stops below `MaxDepth` for nested `KeyValuePair`, `Tuple`, `ValueTuple` and `DictionaryEntry` values, and for a class that derives from `System.Tuple` unless it overrides `ToString`. Before, these had no depth limit: 1,000 nested pairs printed 1,000 levels although `MaxDepth` is 3, and deeply nested pairs, tuples or entries overflowed the stack and killed the test process (20,000 pairs were enough). A pair, tuple or entry that sits exactly at `MaxDepth` prints as before, so `Lines = [(a, 1)]` inside a list of orders still shows the line. One level further down it prints `{...}`, `(...)` or `[...]`.
 - `Half`, `Int128`, `nint`, `NFloat`, `BigInteger`, `Complex`, `Vector2`, `Vector3` and `Vector4` values are written with the invariant culture, like the other number types. Before, `((Half)1.5).Should().Be((Half)2.5)` printed `2,5` and `1,5` under de-DE, and a negative `Int128`, `nint` or `BigInteger` took the culture's minus sign. An infinite `Half`, `NFloat` or `Complex` prints `Infinity` where en-US printed the infinity sign.
 - A number or a date inside a `Tuple`, `ValueTuple` or `DictionaryEntry` is written with the invariant culture: `(1.5, -2)` under de-DE, where it printed `(1,5, -2)`. The text is the one the invariant culture always gave, `(1.5, 5)` and `(10/19/2026 20:30:15)`. Under en-US a number item prints as before, except that an infinite one prints `Infinity` where en-US printed the infinity sign. A date or time item prints the invariant form under en-US too: a `DateTime` item prints `01/05/2026 08:03:05` where en-US printed `1/5/2026 8:03:05 AM`, a `DateOnly` item `01/05/2026` where it printed `1/5/2026`, and a `TimeOnly` item `08:03` where it printed `8:03 AM`.
 - Under Native AOT a `KeyValuePair` prints its key and value, where it printed `<threw NullReferenceException>`, and a tuple or a `DictionaryEntry` prints its items, where it printed its type name and `{ }`.
