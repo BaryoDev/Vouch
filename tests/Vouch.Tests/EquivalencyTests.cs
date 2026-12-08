@@ -1362,6 +1362,49 @@ public class EquivalencyTests
         return node;
     }
 
+    public sealed class DiamondNode
+    {
+        private readonly ReadCount _reads;
+        private DiamondArm? _left;
+        private DiamondArm? _right;
+
+        public DiamondNode(ReadCount reads) => _reads = reads;
+
+        public int Value { get; init; }
+        public DiamondArm? Left { get { _reads.Reads++; return _left; } init => _left = value; }
+        public DiamondArm? Right { get { _reads.Reads++; return _right; } init => _right = value; }
+    }
+
+    public sealed class DiamondArm
+    {
+        private readonly ReadCount _reads;
+        private readonly DiamondNode _next;
+
+        public DiamondArm(ReadCount reads, DiamondNode next)
+        {
+            _reads = reads;
+            _next = next;
+        }
+
+        public DiamondNode Next { get { _reads.Reads++; return _next; } }
+    }
+
+    // Each node is reached through two arms, so no object holds the same child in two members and only the pair memo
+    // stops the walk doubling at every level. At 12 levels it reads 160. Remembering every pair reads 100, and no memo 49,144.
+    // The budget sits below twice the measured count.
+    private const int DiamondReadBudget = 300;
+
+    private static DiamondNode DiamondGraph(int levels, int leaf, ReadCount reads)
+    {
+        var node = new DiamondNode(reads) { Value = leaf };
+        for (var i = 0; i < levels; i++)
+        {
+            node = new DiamondNode(reads) { Left = new DiamondArm(reads, node), Right = new DiamondArm(reads, node) };
+        }
+
+        return node;
+    }
+
     public sealed class DriftingKey : IEquatable<DriftingKey>
     {
         private static int _next;
@@ -1404,6 +1447,42 @@ public class EquivalencyTests
         var right = new SharedNode { A = new SharedNode { Value = 1 }, B = other };
         var msg = Message(() => left.Should().BeEquivalentTo(right));
         Assert.Contains("B.Value was 1, expected 2.", msg);
+    }
+
+    [Fact]
+    public void Shared_pair_that_differs_is_reported_under_every_member_that_holds_it()
+    {
+        var shared = new SharedNode { Value = 1 };
+        var other = new SharedNode { Value = 2 };
+        var left = new SharedNode { A = shared, B = shared };
+        var right = new SharedNode { A = other, B = other };
+        var msg = Message(() => left.Should().BeEquivalentTo(right));
+        Assert.Contains("\n  A.Value was 1, expected 2.", msg);
+        Assert.Contains("\n  B.Value was 1, expected 2.", msg);
+    }
+
+    [Fact]
+    public void Diamond_graph_compare_does_not_walk_every_path()
+    {
+        const int levels = 12;
+        var reads = new ReadCount();
+        var left = DiamondGraph(levels, 1, reads);
+        var right = DiamondGraph(levels, 1, reads);
+        Bounded(() => { left.Should().BeEquivalentTo(right, o => o.WithMaxDepth(2 * levels)); return 0; });
+        Assert.InRange(reads.Reads, levels, DiamondReadBudget);
+    }
+
+    [Fact]
+    public void Diamond_graph_mismatch_names_the_first_differing_path_and_counts_every_path()
+    {
+        const int levels = 12;
+        var reads = new ReadCount();
+        var left = DiamondGraph(levels, 1, reads);
+        var right = DiamondGraph(levels, 2, reads);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right, o => o.WithMaxDepth(2 * levels))));
+        Assert.Contains("\n  " + string.Concat(Enumerable.Repeat("Left.Next.", levels)) + "Value was 1, expected 2.", msg);
+        Assert.EndsWith("\n  ... and 4086 more differences", msg);
+        Assert.InRange(reads.Reads, levels, DiamondReadBudget);
     }
 
     [Fact]

@@ -12,6 +12,9 @@ internal static class Equivalency
     internal const int MaxListed = 10;
     internal const int MaxItems = 1_000_000;
 
+    // An equal pair that took fewer walks than this is walked again when it is reached again, not remembered.
+    internal const int MemoMinWalks = 16;
+
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     public static bool AreEquivalent(object? subject, object? expectation, EquivalencyOptions options)
     {
@@ -201,6 +204,7 @@ internal sealed class Comparison
     private readonly List<object> _pairs = new();
     private Dictionary<PairKey, Settled>? _settled;
     private int _ignoredCycles;
+    private int _walks;
 
     private bool _quiet;
     private bool _stopOnFirst;
@@ -274,7 +278,7 @@ internal sealed class Comparison
     private bool Counting => !_stopOnFirst && (_quiet || (_differences is not null && _differences.Count >= _maxListed));
 
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
-    public void CompareValues(object? subject, object? expectation)
+    public void CompareValues(object? subject, object? expectation, bool repeated = false)
     {
         if (expectation is null)
         {
@@ -325,7 +329,7 @@ internal sealed class Comparison
                         return;
                     }
 
-                    CompareStructure(subject, expectation, shape);
+                    CompareStructure(subject, expectation, shape, repeated);
                     return;
             }
         }
@@ -418,7 +422,7 @@ internal sealed class Comparison
     }
 
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
-    private void CompareStructure(object subject, object expectation, TypeShape shape)
+    private void CompareStructure(object subject, object expectation, TypeShape shape, bool repeated)
     {
         var pathCount = _path.Count;
         var pairCount = _pairs.Count;
@@ -455,6 +459,12 @@ internal sealed class Comparison
             var key = default(PairKey);
             if (memoize)
             {
+                // The parent already compared these two objects in an earlier member and found no difference.
+                if (repeated)
+                {
+                    return;
+                }
+
                 key = new PairKey(subject, expectation, Options);
                 if (_settled is not null && _settled.TryGetValue(key, out var known))
                 {
@@ -473,6 +483,7 @@ internal sealed class Comparison
 
             var before = Total;
             var cyclesBefore = _ignoredCycles;
+            var walksBefore = _walks++;
             _pairs.Add(subject);
             _pairs.Add(expectation);
             switch (shape.Kind)
@@ -489,7 +500,10 @@ internal sealed class Comparison
             }
 
             // A subtree that hit an ignored cycle depends on the pairs above it, so it is not settled.
-            if (memoize && _ignoredCycles == cyclesBefore && (Total == before || !_stopOnFirst))
+            // An equal pair is settled only when walking it again would cost MemoMinWalks or more, so a graph of
+            // small objects never creates the dictionary. A pair with differences is settled as before.
+            if (memoize && _ignoredCycles == cyclesBefore
+                && (Total == before ? _walks - walksBefore >= Equivalency.MemoMinWalks : !_stopOnFirst))
             {
                 Settle(key, pathCount, Total - before);
             }
@@ -541,6 +555,9 @@ internal sealed class Comparison
         }
 
         var selected = 0;
+        object? lastActual = null;
+        object? lastExpected = null;
+        var lastEqual = false;
         for (var i = 0; i < members.Length && !Stop; i++)
         {
             var member = members[i];
@@ -590,7 +607,15 @@ internal sealed class Comparison
                 }
                 else
                 {
-                    CompareValues(actual, expected);
+                    // Several members holding the same object is the cheapest repeat to see, and needs no dictionary.
+                    var repeated = lastEqual && ReferenceEquals(actual, lastActual) && ReferenceEquals(expected, lastExpected);
+                    var before = Total;
+                    var cyclesBefore = _ignoredCycles;
+                    lastEqual = false;
+                    lastActual = actual;
+                    lastExpected = expected;
+                    CompareValues(actual, expected, repeated);
+                    lastEqual = Total == before && _ignoredCycles == cyclesBefore;
                 }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

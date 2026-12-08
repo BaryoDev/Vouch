@@ -359,6 +359,21 @@ public class AllocationTests
         AssertPerCallAtMost(512, () => a.Should().BeEquivalentTo(b));
     }
 
+    private sealed record InvoiceTag(string Label, int Weight);
+
+    private sealed record Invoice(int Id, string Customer, decimal Total, DateTime Placed, bool Paid, List<InvoiceTag> Tags);
+
+    // One record with six members and a nested list of three, the shape of the one-record benchmark.
+    // No pair in it can be reached twice, so the settled-pair dictionary must not be created: it measures 1,024 bytes
+    // without the dictionary and 1,640 with it. Even a dictionary holding one pair adds 264.
+    [Fact]
+    public void Record_with_a_nested_list_BeEquivalentTo_allocation_is_bounded()
+    {
+        var a = new Invoice(7, "customer-7", 26.99m, new DateTime(2026, 1, 8, 0, 0, 0, DateTimeKind.Utc), false, [new("a7", 1), new("b7", 2), new("c7", 3)]);
+        var b = new Invoice(7, "customer-7", 26.99m, new DateTime(2026, 1, 8, 0, 0, 0, DateTimeKind.Utc), false, [new("a7", 1), new("b7", 2), new("c7", 3)]);
+        AssertPerCallAtMost(1200, () => a.Should().BeEquivalentTo(b));
+    }
+
     private static void AssertPerCallAtMost(long limit, Action call) =>
         AssertTwoRoundsClean(() =>
         {
