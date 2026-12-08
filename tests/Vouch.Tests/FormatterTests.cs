@@ -1,4 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Xunit;
 
@@ -49,6 +53,124 @@ public class FormatterTests
     [Fact] public void Double_nan() => Assert.Equal("NaN", Formatter.Format(double.NaN));
     [Fact] public void Decimal_has_m_suffix() => Assert.Equal("100m", Formatter.Format(100m));
     [Fact] public void Decimal_keeps_scale() => Assert.Equal("12.50m", Formatter.Format(12.50m));
+
+    private static string FormatUnder(CultureInfo culture, object value)
+    {
+        var saved = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = culture;
+            return Formatter.Format(value);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+    }
+
+    // Number text that cannot be mistaken for the invariant culture's, whatever culture data the machine has.
+    private static CultureInfo OddNumbers()
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~";
+        culture.NumberFormat.NumberDecimalSeparator = ",";
+        culture.NumberFormat.NaNSymbol = "nan!";
+        culture.NumberFormat.PositiveInfinitySymbol = "inf!";
+        return culture;
+    }
+
+    [Fact] public void Half_is_written_with_the_invariant_culture() => Assert.Equal("1.5", FormatUnder(new CultureInfo("de-DE"), (Half)1.5));
+
+    [Fact]
+    public void Half_sign_and_symbols_do_not_follow_the_culture()
+    {
+        Assert.Equal("-1.5", FormatUnder(OddNumbers(), (Half)(-1.5)));
+        Assert.Equal("NaN", FormatUnder(OddNumbers(), Half.NaN));
+        Assert.Equal("Infinity", FormatUnder(OddNumbers(), Half.PositiveInfinity));
+    }
+
+    [Fact]
+    public void Wide_and_native_integers_are_written_with_the_invariant_culture()
+    {
+        Assert.Equal("-5", FormatUnder(OddNumbers(), (Int128)(-5)));
+        Assert.Equal("-5", FormatUnder(OddNumbers(), (nint)(-5)));
+        Assert.Equal("-1.5", FormatUnder(OddNumbers(), new NFloat(-1.5)));
+    }
+
+    // Unsigned, so no culture ever changed their text. Pinned, not fixed.
+    [Fact]
+    public void Unsigned_wide_integers_print_their_digits()
+    {
+        Assert.Equal("340282366920938463463374607431768211455", FormatUnder(OddNumbers(), UInt128.MaxValue));
+        Assert.Equal("5", FormatUnder(OddNumbers(), (nuint)5));
+    }
+
+    [Fact]
+    public void Vectors_are_written_with_the_invariant_culture()
+    {
+        Assert.Equal("<1.5, -2.5>", FormatUnder(new CultureInfo("de-DE"), new Vector2(1.5f, -2.5f)));
+        Assert.Equal("<1.5, -2.5>", FormatUnder(OddNumbers(), new Vector2(1.5f, -2.5f)));
+        Assert.Equal("<1.5, -2.5, 3>", FormatUnder(OddNumbers(), new Vector3(1.5f, -2.5f, 3f)));
+        Assert.Equal("<1, 2, 3, -4.5>", FormatUnder(OddNumbers(), new Vector4(1f, 2f, 3f, -4.5f)));
+    }
+
+    [Fact]
+    public void BigInteger_and_Complex_are_written_with_the_invariant_culture()
+    {
+        Assert.Equal("-5", FormatUnder(OddNumbers(), new BigInteger(-5)));
+        Assert.Equal("<1.5; -2.5>", FormatUnder(OddNumbers(), new Complex(1.5, -2.5)));
+    }
+
+    // A pin: the 200 character cut a BigInteger had before it got its own case.
+    [Fact] public void Huge_BigInteger_is_still_cut() => Assert.EndsWith("0... (101 more chars)", Formatter.Format(BigInteger.Pow(10, 300)));
+
+    [Fact]
+    public void Huge_BigInteger_inside_a_tuple_is_cut_on_its_own() =>
+        Assert.EndsWith("0... (101 more chars), 1)", Formatter.Format((BigInteger.Pow(10, 300), 1)));
+
+    [Fact]
+    public void Numbers_inside_a_tuple_or_entry_do_not_follow_the_culture()
+    {
+        Assert.Equal("(1.5, -2)", FormatUnder(new CultureInfo("de-DE"), (1.5, -2)));
+        Assert.Equal("(-1.5, -2.5, -3.5, -5, -6, -7)", FormatUnder(OddNumbers(), (-1.5, -2.5m, -3.5f, -5L, (short)-6, (sbyte)-7)));
+        Assert.Equal("(-1.5, -5, -5, -1.5)", FormatUnder(OddNumbers(), Tuple.Create((Half)(-1.5), (Int128)(-5), (nint)(-5), new NFloat(-1.5))));
+        Assert.Equal("(-5, <1.5; -2.5>, <1.5, -2.5>)", FormatUnder(OddNumbers(), (new BigInteger(-5), new Complex(1.5, -2.5), new Vector2(1.5f, -2.5f))));
+        Assert.Equal("(<1.5, -2.5, 3>, <1, 2, 3, -4.5>)", FormatUnder(OddNumbers(), (new Vector3(1.5f, -2.5f, 3f), new Vector4(1f, 2f, 3f, -4.5f))));
+        Assert.Equal("(NaN, Infinity)", FormatUnder(OddNumbers(), (double.NaN, double.PositiveInfinity)));
+        Assert.Equal("[k, -1.5]", FormatUnder(OddNumbers(), new System.Collections.DictionaryEntry("k", (Half)(-1.5))));
+        Assert.Equal("[-1.5, -5]", FormatUnder(OddNumbers(), new System.Collections.DictionaryEntry(-1.5, -5)));
+    }
+
+    // Under the invariant culture this is the text a date item always had. Under any other culture it was that culture's.
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("en-US")]
+    [InlineData("fa-IR")]
+    public void Dates_inside_a_tuple_or_entry_do_not_follow_the_culture(string culture)
+    {
+        var moment = new DateTime(2026, 10, 19, 20, 30, 15, DateTimeKind.Utc);
+        Assert.Equal("(10/19/2026 20:30:15)", FormatUnder(new CultureInfo(culture), ValueTuple.Create(moment)));
+        Assert.Equal("(10/19/2026 20:30:15 +08:00)", FormatUnder(new CultureInfo(culture), Tuple.Create(new DateTimeOffset(2026, 10, 19, 20, 30, 15, TimeSpan.FromHours(8)))));
+        Assert.Equal("(10/19/2026, 20:30)", FormatUnder(new CultureInfo(culture), (new DateOnly(2026, 10, 19), new TimeOnly(20, 30, 15))));
+        Assert.Equal("[10/19/2026 20:30:15, 10/19/2026]", FormatUnder(new CultureInfo(culture), new System.Collections.DictionaryEntry(moment, new DateOnly(2026, 10, 19))));
+    }
+
+    // Pins: only number and date items changed. Text stays unquoted, null prints nothing, bool keeps its capital,
+    // and a type with its own IFormattable is still asked for ToString().
+    [Fact]
+    public void Other_tuple_items_print_as_before_under_any_culture()
+    {
+        Assert.Equal("(True, a, , x, Monday)", FormatUnder(new CultureInfo("de-DE"), (true, "a", (string?)null, 'x', DayOfWeek.Monday)));
+        Assert.Equal("(1.02:03:04, 00000000-0000-0000-0000-000000000001)", FormatUnder(new CultureInfo("de-DE"), (new TimeSpan(1, 2, 3, 4), Guid.Parse("00000000-0000-0000-0000-000000000001"))));
+        Assert.Equal("(plain text)", FormatUnder(new CultureInfo("de-DE"), ValueTuple.Create(new OwnFormat())));
+    }
+
+    private sealed class OwnFormat : IFormattable
+    {
+        public override string ToString() => "plain text";
+        public string ToString(string? format, IFormatProvider? formatProvider) => "formatted text";
+    }
+
     [Fact] public void Date_is_iso() => Assert.Equal("2026-10-19T08:30:00.0000000Z", Formatter.Format(new DateTime(2026, 10, 19, 8, 30, 0, DateTimeKind.Utc)));
     [Fact] public void DateTimeOffset_is_iso() => Assert.Equal("2026-10-19T08:30:00.0000000+08:00", Formatter.Format(new DateTimeOffset(2026, 10, 19, 8, 30, 0, TimeSpan.FromHours(8))));
     [Fact] public void DateOnly_is_iso() => Assert.Equal("2026-10-19", Formatter.Format(new DateOnly(2026, 10, 19)));
@@ -415,6 +537,295 @@ public class FormatterConfigurationTests
         }
 
         Assert.Contains("{ ... }", Formatter.Format(head));
+    });
+
+    private static object Nest(int levels, Func<object, object> wrap)
+    {
+        object value = 1;
+        for (var i = 0; i < levels; i++)
+        {
+            value = wrap(value);
+        }
+
+        return value;
+    }
+
+    // These nest 50 levels, far too few to overflow the stack. If the limit is lost they fail on the text and the test host lives.
+    // A pair, tuple or entry sitting at MaxDepth still prints, so the marker comes one level below it.
+    [Fact]
+    public void Nested_key_value_pairs_stop_at_max_depth() => Isolated(() =>
+    {
+        var text = Formatter.Format(Nest(50, inner => new KeyValuePair<string, object>("k", inner)));
+        Assert.Equal(Formatter.MaxDepth + 1, text.Split("[\"k\"]").Length - 1);
+        Assert.Equal("[\"k\"] = [\"k\"] = [\"k\"] = [\"k\"] = {...}", text);
+    });
+
+    [Fact]
+    public void Nested_tuples_stop_at_max_depth() => Isolated(() =>
+    {
+        var text = Formatter.Format(Nest(50, inner => Tuple.Create(inner)));
+        Assert.Equal(Formatter.MaxDepth + 2, text.Split('(').Length - 1);
+        Assert.Equal("(((((...)))))", text);
+    });
+
+    [Fact]
+    public void Nested_value_tuples_stop_at_max_depth() => Isolated(() =>
+    {
+        var text = Formatter.Format(Nest(50, inner => ValueTuple.Create(inner)));
+        Assert.Equal(Formatter.MaxDepth + 2, text.Split('(').Length - 1);
+        Assert.Equal("(((((...)))))", text);
+    });
+
+    [Fact]
+    public void Nested_dictionary_entries_stop_at_max_depth() => Isolated(() =>
+    {
+        var text = Formatter.Format(Nest(50, inner => new System.Collections.DictionaryEntry("k", inner)));
+        Assert.Equal(Formatter.MaxDepth + 1, text.Split("[k").Length - 1);
+        Assert.Equal("[k, [k, [k, [k, [...]]]]]", text);
+    });
+
+    [Fact]
+    public void Pairs_and_tuples_nested_in_each_other_stop_at_max_depth() => Isolated(() =>
+    {
+        var tuple = false;
+        var text = Formatter.Format(Nest(50, inner => (tuple = !tuple) ? Tuple.Create(inner) : new KeyValuePair<string, object>("k", inner)));
+        Assert.Equal("[\"k\"] = ([\"k\"] = ({...}))", text);
+    });
+
+    // A System.Tuple with eight type arguments holds items 8 and up in Rest, and Rest typed as object can chain without end.
+    [Fact]
+    public void Rest_chain_of_a_reference_tuple_stops_at_max_depth() => Isolated(() =>
+    {
+        object chain = Tuple.Create(8);
+        for (var i = 0; i < 50; i++)
+        {
+            chain = new Tuple<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, chain);
+        }
+
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, ...)", Formatter.Format(chain));
+    });
+
+    [Fact]
+    public void MaxDepth_applies_to_pairs_and_tuples() => Isolated(() =>
+    {
+        Vouch.Sdk.VouchConfiguration.Formatting.MaxDepth = 1;
+        Assert.Equal("[\"k\"] = [\"k\"] = {...}", Formatter.Format(Nest(3, inner => new KeyValuePair<string, object>("k", inner))));
+        Assert.Equal("(1, (2, (...)))", Formatter.Format((1, (2, (3, 4)))));
+        Assert.Equal("(1, (2, (...)))", Formatter.Format(Tuple.Create(1, Tuple.Create(2, Tuple.Create(3, 4)))));
+        Assert.Equal("[k, [k, [...]]]", Formatter.Format(Nest(3, inner => new System.Collections.DictionaryEntry("k", inner))));
+        Assert.Equal(
+            "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, ...)",
+            Formatter.Format(new Tuple<int, int, int, int, int, int, int, Tuple<int, int, int, int, int, int, int, Tuple<int>>>(1, 2, 3, 4, 5, 6, 7, Tuple.Create(8, 9, 10, 11, 12, 13, 14, 15))));
+        Vouch.Sdk.VouchConfiguration.Formatting.MaxDepth = 5;
+        Assert.Equal("((((((1))))))", Formatter.Format(Nest(6, inner => Tuple.Create(inner))));
+        Assert.Equal("[\"k\"] = [\"k\"] = [\"k\"] = [\"k\"] = [\"k\"] = [\"k\"] = 1", Formatter.Format(Nest(6, inner => new KeyValuePair<string, object>("k", inner))));
+    });
+
+    public sealed class Order
+    {
+        public string Id { get; set; } = "o1";
+        public List<(string Sku, int Qty)> Lines { get; set; } = [("a", 1)];
+        public List<KeyValuePair<string, string>> Tags { get; set; } = [new("k", "v")];
+    }
+
+    // Pins: a pair, tuple or entry that sits exactly at MaxDepth prints what it printed before it had a limit,
+    // so a message can still show which line of an order differs.
+    [Fact]
+    public void Pair_tuple_or_entry_at_max_depth_prints_as_before() => Isolated(() =>
+    {
+        Assert.Equal("[[[(1, 2)]]]", Formatter.Format(new List<List<List<(int, int)>>> { new() { new() { (1, 2) } } }));
+        Assert.Equal("[[[[\"k\"] = 1]]]", Formatter.Format(new List<List<List<KeyValuePair<string, int>>>> { new() { new() { new("k", 1) } } }));
+        Assert.Equal("[[[[k, 1]]]]", Formatter.Format(new List<List<List<System.Collections.DictionaryEntry>>> { new() { new() { new("k", 1) } } }));
+        Assert.Equal("[[(1, 2, 3, 4, 5, 6, 7, 8)]]", Formatter.Format(new List<List<Tuple<int, int, int, int, int, int, int, Tuple<int>>>> { new() { Tuple.Create(1, 2, 3, 4, 5, 6, 7, 8) } }));
+        Assert.Equal("[Order { Id = \"o1\", Lines = [(a, 1)], Tags = [[\"k\"] = \"v\"] }]", Formatter.Format(new[] { new Order() }));
+    });
+
+    // Below MaxDepth only the marker is left, for whatever the pair or tuple holds that can hold more.
+    [Fact]
+    public void Below_max_depth_a_pair_or_tuple_prints_the_marker() => Isolated(() =>
+    {
+        Assert.Equal("[[[([...], 1)]]]", Formatter.Format(new List<List<List<(List<int>, int)>>> { new() { new() { (new List<int> { 1 }, 1) } } }));
+        Assert.Equal("[[[(1, (...))]]]", Formatter.Format(new List<List<List<(int, (int, int))>>> { new() { new() { (1, (2, 3)) } } }));
+        Assert.Equal("[[[[\"k\"] = {...}]]]", Formatter.Format(new List<List<List<KeyValuePair<string, KeyValuePair<string, int>>>>> { new() { new() { new("k", new("j", 1)) } } }));
+        Assert.Equal("[[[(1, 2, 3, 4, 5, 6, 7, ...)]]]", Formatter.Format(new List<List<List<Tuple<int, int, int, int, int, int, int, Tuple<int>>>>> { new() { new() { Tuple.Create(1, 2, 3, 4, 5, 6, 7, 8) } } }));
+    });
+
+    // The strings in the next three tests are what the formatter printed before tuples and DictionaryEntry
+    // had their own writers and pairs had a depth limit. They were captured then and must not change.
+    [Fact]
+    public void Shallow_reference_tuples_print_as_before() => Isolated(() =>
+    {
+        Assert.Equal("(1)", Formatter.Format(Tuple.Create(1)));
+        Assert.Equal("(1, 2)", Formatter.Format(Tuple.Create(1, 2)));
+        Assert.Equal("(1, a)", Formatter.Format(Tuple.Create(1, "a")));
+        Assert.Equal("()", Formatter.Format(Tuple.Create<string?>(null)));
+        Assert.Equal("(1, )", Formatter.Format(Tuple.Create(1, (string?)null)));
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7)", Formatter.Format(Tuple.Create(1, 2, 3, 4, 5, 6, 7)));
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7, 8)", Formatter.Format(Tuple.Create(1, 2, 3, 4, 5, 6, 7, 8)));
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7, 8, 9)", Formatter.Format(new Tuple<int, int, int, int, int, int, int, Tuple<int, int>>(1, 2, 3, 4, 5, 6, 7, Tuple.Create(8, 9))));
+        Assert.Equal(
+            "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)",
+            Formatter.Format(new Tuple<int, int, int, int, int, int, int, Tuple<int, int, int, int, int, int, int, Tuple<int>>>(1, 2, 3, 4, 5, 6, 7, Tuple.Create(8, 9, 10, 11, 12, 13, 14, 15))));
+        Assert.Equal("(1, (2, 3))", Formatter.Format(Tuple.Create(1, Tuple.Create(2, 3))));
+        Assert.Equal("(((1)))", Formatter.Format(Tuple.Create(Tuple.Create(Tuple.Create(1)))));
+        Assert.Equal("(1, (2, 3))", Formatter.Format(Tuple.Create(1, (2, 3))));
+        Assert.Equal("[(1, 2)]", Formatter.Format(new[] { Tuple.Create(1, 2) }));
+    });
+
+    [Fact]
+    public void Shallow_value_tuples_print_as_before() => Isolated(() =>
+    {
+        Assert.Equal("()", Formatter.Format(default(ValueTuple)));
+        Assert.Equal("(1)", Formatter.Format(ValueTuple.Create(1)));
+        Assert.Equal("(1, 2)", Formatter.Format((1, 2)));
+        Assert.Equal("(1, a)", Formatter.Format((1, "a")));
+        Assert.Equal("(1, )", Formatter.Format((1, (string?)null)));
+        Assert.Equal("(, 1)", Formatter.Format(((string?)null, 1)));
+        Assert.Equal("(True, 5, x)", Formatter.Format((true, 5L, 'x')));
+        Assert.Equal("(Monday, System.Int32)", Formatter.Format((DayOfWeek.Monday, typeof(int))));
+        Assert.Equal("(00000000-0000-0000-0000-000000000001, 1)", Formatter.Format((Guid.Parse("00000000-0000-0000-0000-000000000001"), 1)));
+        Assert.Equal("(1.2, https://example.test/a)", Formatter.Format((new Version(1, 2), new Uri("https://example.test/a"))));
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7, 8)", Formatter.Format((1, 2, 3, 4, 5, 6, 7, 8)));
+        Assert.Equal(
+            "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)",
+            Formatter.Format((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)));
+        Assert.Equal("(0, 0, 0, 0, 0, 0, 0, 0)", Formatter.Format(default(ValueTuple<int, int, int, int, int, int, int, int>)));
+        Assert.Equal("(1, (2, 3))", Formatter.Format((1, (2, 3))));
+        Assert.Equal("(1, (2, 3))", Formatter.Format((1, Tuple.Create(2, 3))));
+        Assert.Equal("[(1, a), (2, b)]", Formatter.Format(new List<(int, string)> { (1, "a"), (2, "b") }));
+        Assert.Equal("{[(1, 2)] = \"a\"}", Formatter.Format(new Dictionary<(int, int), string> { [(1, 2)] = "a" }));
+
+        var pair = (1, "a");
+        Assert.Equal("Expected pair to be (2, a), but found (1, a).", Msg(() => pair.Should().Be((2, "a"))));
+    });
+
+    [Fact]
+    public void Shallow_pairs_and_entries_print_as_before() => Isolated(() =>
+    {
+        Assert.Equal("[\"a\"] = [\"b\"] = 1", Formatter.Format(new KeyValuePair<string, KeyValuePair<string, int>>("a", new("b", 1))));
+        Assert.Equal("[[\"b\"] = 1] = 2", Formatter.Format(new KeyValuePair<KeyValuePair<string, int>, int>(new("b", 1), 2)));
+        Assert.Equal("[\"k\"] = [\"k\"] = [\"k\"] = 1", Formatter.Format(Nest(3, inner => new KeyValuePair<string, object>("k", inner))));
+        Assert.Equal("[\"a\"] = (1, 2)", Formatter.Format(new KeyValuePair<string, (int, int)>("a", (1, 2))));
+        Assert.Equal("[\"a\"] = [1, 2]", Formatter.Format(new KeyValuePair<string, List<int>>("a", [1, 2])));
+        Assert.Equal("[[\"k\"] = (1, )]", Formatter.Format(new List<KeyValuePair<string, Tuple<int, string?>>> { new("k", Tuple.Create(1, (string?)null)) }));
+        Assert.Equal("[[\"k\"] = (1, 2)]", Formatter.Format(new List<KeyValuePair<string, (int, int)>> { new("k", (1, 2)) }));
+        Assert.Equal("{[\"a\"] = (1, 2)}", Formatter.Format(new Dictionary<string, (int, int)> { ["a"] = (1, 2) }));
+
+        Assert.Equal("[a, 1]", Formatter.Format(new System.Collections.DictionaryEntry("a", 1)));
+        Assert.Equal("[a, ]", Formatter.Format(new System.Collections.DictionaryEntry("a", null)));
+        Assert.Equal("[a, [b, 1]]", Formatter.Format(new System.Collections.DictionaryEntry("a", new System.Collections.DictionaryEntry("b", 1))));
+        Assert.Equal("[a, (1, b)]", Formatter.Format(new System.Collections.DictionaryEntry("a", (1, "b"))));
+        Assert.Equal("([a, 1])", Formatter.Format(ValueTuple.Create(new System.Collections.DictionaryEntry("a", 1))));
+    });
+
+    // An item that can hold other values is written by the formatter, so the depth limit reaches it.
+    // Before, the tuple's own ToString printed a type name for a list and "[k, 1]" for a pair.
+    [Fact]
+    public void Tuple_items_that_can_nest_are_written_by_the_formatter() => Isolated(() =>
+    {
+        Assert.Equal("([1, 2], a)", Formatter.Format((new List<int> { 1, 2 }, "a")));
+        Assert.Equal("([\"k\"] = 1)", Formatter.Format(ValueTuple.Create(new KeyValuePair<string, int>("k", 1))));
+        Assert.Equal("(Row { Code = \"BBB\", Qty = 2 })", Formatter.Format(Tuple.Create(new Row("BBB", 2))));
+        Assert.Equal("[a, [1]]", Formatter.Format(new System.Collections.DictionaryEntry("a", new List<int> { 1 })));
+        Assert.Equal("(<threw InvalidOperationException>, 1)", Formatter.Format((new BadToString(), 1)));
+    });
+
+    public class Boxed(object value) : Tuple<object>(value);
+
+    public class Chained(object rest) : Tuple<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, rest);
+
+    // Eight type arguments of its own, one item.
+    public class Wide<A, B, C, D, E, F, G, H>() : Tuple<int>(8);
+
+    public class Labelled() : Tuple<int>(1)
+    {
+        public override string ToString() => "labelled";
+    }
+
+    // The next three have a ToString of their own that is not an override, so the one a caller reaches is still Tuple's.
+    public class Hiding(object value) : Tuple<object>(value)
+    {
+        public new string ToString() => "hidden";
+    }
+
+    public class GenericText(object value) : Tuple<object>(value)
+    {
+        public string ToString<T>() => typeof(T).Name;
+    }
+
+    public class StaticText(object value) : Tuple<object>(value)
+    {
+        public static new string ToString() => "static";
+    }
+
+    public class HidingLabelled : Labelled
+    {
+        public new string ToString() => "hidden";
+    }
+
+    // Answers ITuple itself: one item more than the type has, and an indexer that throws for the first.
+    public class Lying() : Tuple<int, int>(1, 2), ITuple
+    {
+        int ITuple.Length => 3;
+
+        object? ITuple.this[int index] => index == 0 ? throw new InvalidOperationException() : 2;
+    }
+
+    // Not a System.Tuple at all.
+    public class Homemade : ITuple
+    {
+        public int Id => 7;
+
+        int ITuple.Length => int.MaxValue;
+
+        object? ITuple.this[int index] => throw new InvalidOperationException();
+    }
+
+    [Fact]
+    public void Class_deriving_from_a_tuple_prints_as_a_tuple_and_stops_at_max_depth() => Isolated(() =>
+    {
+        Assert.Equal("(1)", Formatter.Format(new Boxed(1)));
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new Boxed(inner))));
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, ...)", Formatter.Format(Nest(50, inner => new Chained(inner is ITuple ? inner : Tuple.Create(inner)))));
+    });
+
+    [Fact]
+    public void Class_deriving_from_a_tuple_as_Rest_counts_one_level_per_link() => Isolated(() =>
+    {
+        var chain = Nest(50, inner => new Chained(inner is ITuple ? inner : Tuple.Create(inner)));
+        var outer = new Tuple<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, chain);
+        Assert.Equal("(1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, ...)", Formatter.Format(outer));
+        Assert.Equal(
+            "(1, 2, 3, 4, 5, 6, 7, 8)",
+            Formatter.Format(new Tuple<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, new Wide<int, int, int, int, int, int, int, int>())));
+    });
+
+    [Fact]
+    public void Tuple_subclass_with_its_own_ToString_keeps_it() => Isolated(() =>
+        Assert.Equal("labelled", Formatter.Format(new Labelled())));
+
+    // Only an override is the subclass's own ToString. Anything else leaves Tuple's nested ToString in place.
+    [Fact]
+    public void Tuple_subclass_that_hides_ToString_stops_at_max_depth() => Isolated(() =>
+    {
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new Hiding(inner))));
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new GenericText(inner))));
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new StaticText(inner))));
+    });
+
+    [Fact]
+    public void Tuple_subclass_with_an_override_further_up_keeps_it() => Isolated(() =>
+        Assert.Equal("labelled", Formatter.Format(new HidingLabelled())));
+
+    [Fact]
+    public void Item_count_comes_from_the_tuple_type_and_a_throwing_item_stays_in_its_place() => Isolated(() =>
+        Assert.Equal("(<threw InvalidOperationException>, 2)", Formatter.Format(new Lying())));
+
+    [Fact]
+    public void Homemade_ITuple_prints_as_an_object() => Isolated(() =>
+    {
+        Assert.Equal("Homemade { Id = 7 }", Formatter.Format(new Homemade()));
+        Assert.Equal("(Homemade { Id = 7 }, 1)", Formatter.Format((new Homemade(), 1)));
     });
 
     [Fact]
