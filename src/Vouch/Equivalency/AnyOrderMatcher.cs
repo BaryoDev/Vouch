@@ -10,11 +10,8 @@ internal sealed class AnyOrderMatcher
     private readonly Comparison _run;
     private readonly object?[] _subject;
     private readonly bool[] _used;
-    private HashIndex? _scalars;
-    private HashIndex? _sequences;
-    private HashIndex? _equatables;
+    private Indexes? _indexes;
     private bool _cheap;
-    private Dictionary<Type, HashIndex?>? _byType;
     private int _firstUnused;
     private bool _exactNumbers;
 
@@ -235,27 +232,27 @@ internal sealed class AnyOrderMatcher
             {
                 if (TrySequenceHash(_run, item, out hash))
                 {
-                    hashIndex = _sequences ??= HashIndex.Build(_run, _subject, null, sequences: true, false);
+                    hashIndex = (_indexes ??= new Indexes()).Sequences ??= HashIndex.Build(_run, _subject, null, sequences: true, false);
                 }
             }
             else if (shape.Kind == TypeKind.Scalar)
             {
                 hash = TopLevelHash(item, _exactNumbers);
-                hashIndex = _scalars ??= HashIndex.Build(_run, _subject, null, sequences: false, _exactNumbers);
+                hashIndex = (_indexes ??= new Indexes()).Scalars ??= HashIndex.Build(_run, _subject, null, sequences: false, _exactNumbers);
             }
             else if (shape.Kind == TypeKind.Equatable && TryHashEquatable(item, out hash))
             {
                 equatable = true;
-                hashIndex = _equatables ??= HashIndex.Build(_run, _subject, null, sequences: false, false, equatables: true);
+                hashIndex = (_indexes ??= new Indexes()).Equatables ??= HashIndex.Build(_run, _subject, null, sequences: false, false, equatables: true);
             }
             else if (shape.Kind == TypeKind.Members && shape.Members.Length > 0 && TryHash(item, shape.Members, out hash))
             {
-                _byType ??= new Dictionary<Type, HashIndex?>();
+                var byType = (_indexes ??= new Indexes()).ByType ??= new Dictionary<Type, HashIndex?>();
                 var type = item.GetType();
-                if (!_byType.TryGetValue(type, out hashIndex))
+                if (!byType.TryGetValue(type, out hashIndex))
                 {
                     hashIndex = HashIndex.Build(_run, _subject, shape.Members, sequences: false, false);
-                    _byType[type] = hashIndex;
+                    byType[type] = hashIndex;
                 }
             }
         }
@@ -335,6 +332,16 @@ internal sealed class AnyOrderMatcher
         }
 
         return -1;
+    }
+
+    // Built only when a probe in place misses on a collection of IndexThreshold items or more,
+    // so the fields are kept off the matcher, which every unordered comparison allocates.
+    private sealed class Indexes
+    {
+        public HashIndex? Scalars;
+        public HashIndex? Sequences;
+        public HashIndex? Equatables;
+        public Dictionary<Type, HashIndex?>? ByType;
     }
 
     private sealed class HashIndex
