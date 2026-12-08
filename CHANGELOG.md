@@ -4,7 +4,7 @@
 
 ### Changed
 
-- `BeEquivalentTo` creates its table of compared pairs only when it is needed (#48). One record allocates 960 B, down from 1,600 B, and 100 reordered records 87,648 B, down from 165,312 B. A shared pair is still compared once when it is large, or when it is reached again before 17 other small pairs have finished. Large is a count of 16 or more: one for the pair, one for each object, collection and dictionary inside it, and one for each of their items and entries. A small shared pair that is reached less often than that is compared again each time.
+- `BeEquivalentTo` creates its table of compared pairs only when it is needed (#48). One record allocates 960 B, down from 1,600 B, and 100 reordered records 87,648 B, down from 165,312 B. The comparison keeps a count of its work: one for each object, collection and dictionary it walks, one for each item and entry, one for every 8 members of an object and one for every 256 characters of a string. An equal pair that counts 16 or more is recorded when it is first compared. A smaller one is recorded when it is reached again while it is the one pair the comparison keeps. Once that happens, or once the count passes 2,048, every equal pair is recorded, as all of them were before this change. So a shared pair can be compared again only inside the first 2,048 of the count, and once more after it. The work added over recording every pair is bounded by twice that, whatever the size of the graph. The result and the failure message do not change.
 
 ## 0.4.0
 

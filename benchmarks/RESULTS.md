@@ -39,6 +39,6 @@ Both met. Passing `int Be` and `string Be` allocate 0 bytes. `bool` has no bench
 |---|---:|---:|---:|---:|---:|---:|
 | One record | 796 ns | 29.2 us | 37x | 960 B | 106,426 B | 111x |
 | 100 records, reverse order | 142.5 us | 1,085 ms | 7,617x | 87,648 B | 1,758,949,096 B | 20,068x |
-| 1,000 rows, reverse order | 49.0 ms | 5,667 ms | 116x | 24,122,264 B | 10,457,191,256 B | 434x |
+| 1,000 rows, reverse order | 49.0 ms | 5,667 ms | 116x | 24,282,448 B | 10,457,191,256 B | 431x |
 
 Means from BenchmarkDotNet. The raw reports are written to `BenchmarkDotNet.Artifacts/results/`, which is not committed.
