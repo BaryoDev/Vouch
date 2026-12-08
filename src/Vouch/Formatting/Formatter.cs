@@ -208,15 +208,7 @@ internal static class Formatter
             }
             else if (SafeMemberName(type) is not null)
             {
-                if (PrintSafeMembers(type) is { } safe)
-                {
-                    WriteObject(sb, value, type, depth, state, safe);
-                }
-                else
-                {
-                    // The safe member is gone (trimming). The other members can block or run a factory, so none is read.
-                    sb.Append(TypeName(type));
-                }
+                WriteSafeOnly(sb, value, type, depth, state, PrintSafeMembers(type));
             }
             else if (!PrintIsRecord(type) && !IsAnonymous(type) && OverridesToString(type))
             {
@@ -503,22 +495,44 @@ internal static class Formatter
         sb.Append(" }");
     }
 
+    // safe is null when the lookup did not find the safe member (trimming). The other members can block or run a factory, so none is read.
+    internal static void WriteSafeOnly(StringBuilder sb, object value, Type type, int depth, FormatState state, MemberGetter[]? safe)
+    {
+        if (safe is null)
+        {
+            sb.Append(TypeName(type));
+            return;
+        }
+
+        WriteObject(sb, value, type, depth, state, safe);
+    }
+
     // The one member that is safe to read on a type whose other members block (Task<T>.Result) or run code (Lazy<T>.Value).
+    // Only the type of a value can match: a Task, ValueTask, ValueTask<T>, or a Lazy<T> and its subclasses.
+    // Arrays, pointers, by-ref types, open generic types and generic parameters never do.
     private static string? SafeMemberName(Type type)
     {
+        if (type.HasElementType || type.ContainsGenericParameters)
+        {
+            return null;
+        }
+
         if (typeof(Task).IsAssignableFrom(type))
         {
             return nameof(Task.Status);
         }
 
-        if (type.Namespace == "System.Threading.Tasks" && type.Name.StartsWith("ValueTask", StringComparison.Ordinal))
+        if (type == typeof(ValueTask) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>)))
         {
-            return nameof(Task.IsCompleted);
+            return nameof(ValueTask.IsCompleted);
         }
 
-        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Lazy<>))
+        for (var current = type; current is not null; current = current.BaseType)
         {
-            return "IsValueCreated";
+            if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(Lazy<>))
+            {
+                return "IsValueCreated";
+            }
         }
 
         return null;

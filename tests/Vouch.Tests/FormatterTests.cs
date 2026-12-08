@@ -147,12 +147,27 @@ public class FormatterTests
     [Fact] public void Lazy_is_not_evaluated() => Assert.Equal("Lazy<Int32> { IsValueCreated = false }", Formatter.Format(new Lazy<int>(() => throw new InvalidOperationException())));
 
     [Fact]
-    public void Safe_only_type_without_its_safe_member_prints_the_type_name_and_reads_nothing()
+    public void Safe_only_value_whose_safe_member_was_not_found_prints_the_type_name_and_reads_nothing()
     {
-        var value = new ValueTaskWithoutIsCompleted();
-        Assert.Equal("ValueTaskWithoutIsCompleted", Formatter.Format(value));
-        Assert.Equal(0, value.Reads());
+        var runs = 0;
+        var sb = new StringBuilder();
+
+        // null is what the lookup returns once trimming removed IsValueCreated.
+        Formatter.WriteSafeOnly(sb, new Lazy<int>(() => ++runs), typeof(Lazy<int>), 0, new Formatter.FormatState(), null);
+
+        Assert.Equal("Lazy<Int32>", sb.ToString());
+        Assert.Equal(0, runs);
     }
+
+    [Fact]
+    public void Lazy_subclass_is_not_evaluated()
+    {
+        var runs = 0;
+        Assert.Equal("Lazy<Int32, String> { IsValueCreated = false }", Formatter.Format(new Lazy<int, string>(() => ++runs, "meta")));
+        Assert.Equal(0, runs);
+    }
+
+    [Fact] public void Type_that_looks_like_ValueTask_by_name_prints_as_an_ordinary_object() => Assert.Equal("ValueTaskLookalike { Id = 1 }", Formatter.Format(new ValueTaskLookalike { Id = 1 }));
 
     [Fact] public void Pending_value_task_prints_only_IsCompleted() => Assert.Equal("ValueTask<Int32> { IsCompleted = false }", Formatter.Format(new ValueTask<int>(new TaskCompletionSource<int>().Task)));
 

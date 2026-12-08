@@ -6,6 +6,12 @@
 
 - A failure message that prints a `Task`, `ValueTask` or `Lazy<T>` keeps its safe member (`Status`, `IsCompleted`, `IsValueCreated`) in a trimmed or Native AOT app, and prints the type name alone if that member is missing anyway. Before, a missing member made the message read every public property, so a pending `Task<T>` could block on `Result` and a `Lazy<T>` could run its factory (#52). Under Native AOT these values printed as `Task<Int32> { }`; they now print `Task<Int32> { Status = WaitingForActivation }`.
 - `BeEquivalentTo` compares a `Task`, `ValueTask` or `Lazy<T>` with `Equals` whether or not trimming left its safe member, so it no longer reads `Result` or `Value` when that member is missing (#52).
+- `BeEquivalentTo` on a `Lazy<T>` subclass, such as `Lazy<T, TMetadata>`, no longer reads `Value`, so it does not run the factory. It compares the two with `Equals`, as it does for `Lazy<T>`, so two separate lazies that would produce equal values are no longer equivalent. A failure message prints such a value as `Lazy<Int32, String> { IsValueCreated = false }`; before, it printed what `Lazy<T>.ToString()` returns (#52).
+- `BeEquivalentTo` on a `Task` subclass that hides `Status` with a property of another type gives a verdict. Before, it threw `AmbiguousMatchException` (#52).
+
+### Changed
+
+- Only `ValueTask` and `ValueTask<T>` are treated as value tasks. Before, any type in namespace `System.Threading.Tasks` whose name starts with "ValueTask" and that has a public `IsCompleted` property was printed with `IsCompleted` alone and compared with `Equals`. Such a type is now printed and compared like any other type (#52).
 
 ## 0.4.0
 
