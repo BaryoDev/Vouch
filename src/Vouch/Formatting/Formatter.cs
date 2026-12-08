@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -174,6 +175,10 @@ internal static class Formatter
             case long l: sb.Append(l.ToString(Invariant)).Append('L'); return;
             case int or short or byte or sbyte or ushort or uint or ulong:
                 sb.Append(((IFormattable)value).ToString(null, Invariant)); return;
+            case Half or Int128 or UInt128 or nint or nuint:
+                sb.Append(((IFormattable)value).ToString(null, Invariant)); return;
+            case BigInteger or Complex:
+                AppendCapped(sb, ((IFormattable)value).ToString(null, Invariant)); return;
             case DateTime dt: sb.Append(dt.ToString("o", Invariant)); return;
             case DateTimeOffset dto: sb.Append(dto.ToString("o", Invariant)); return;
             case DateOnly dateOnly: sb.Append(dateOnly.ToString("yyyy-MM-dd", Invariant)); return;
@@ -201,6 +206,14 @@ internal static class Formatter
             else if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
             {
                 WriteKeyValuePair(sb, value, type, depth, state);
+            }
+            else if (value is ITuple tuple && type.Assembly == typeof(ITuple).Assembly)
+            {
+                WriteTuple(sb, tuple, type, depth, state);
+            }
+            else if (value is DictionaryEntry entry)
+            {
+                WriteEntry(sb, entry, depth, state);
             }
             else if (value is IEnumerable enumerable)
             {
@@ -365,10 +378,97 @@ internal static class Formatter
         Justification = "Only runs while writing a failure message. If trimming removed Key or Value the formatter prints '<threw ...>' for that value; it never changes whether an assertion passes.")]
     private static void WriteKeyValuePair(StringBuilder sb, object pair, Type type, int depth, FormatState state)
     {
+        if (depth >= MaxDepth)
+        {
+            sb.Append("{...}");
+            return;
+        }
+
         sb.Append('[');
         Write(sb, type.GetProperty("Key")!.GetValue(pair), depth + 1, state);
         sb.Append("] = ");
         Write(sb, type.GetProperty("Value")!.GetValue(pair), depth + 1, state);
+    }
+
+    // System.Tuple and System.ValueTuple. Their own ToString makes one nested call per level, so it is not used.
+    private static void WriteTuple(StringBuilder sb, ITuple tuple, Type type, int depth, FormatState state)
+    {
+        if (depth >= MaxDepth)
+        {
+            sb.Append("(...)");
+            return;
+        }
+
+        sb.Append('(');
+        WriteTupleItems(sb, tuple, type, depth, state);
+        sb.Append(')');
+    }
+
+    // A System.Tuple with eight type arguments keeps items 8 and up in Rest, itself a tuple, and a Rest typed as object
+    // can chain without end. Its Length and its indexer follow that chain by recursion, so they are not asked past
+    // item 7 and each Rest counts as one level. A ValueTuple nests only as deep as its type, so it is read whole.
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Only runs while writing a failure message. The DynamicDependency keeps Rest; if it is missing anyway the formatter prints '...' for items 8 and up. It never changes whether an assertion passes.")]
+    [DynamicDependency("Rest", typeof(Tuple<,,,,,,,>))]
+    private static void WriteTupleItems(StringBuilder sb, ITuple tuple, Type type, int depth, FormatState state)
+    {
+        var chained = !type.IsValueType && type.GetGenericArguments().Length == 8;
+        var count = chained ? 7 : tuple.Length;
+        for (var i = 0; i < count; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(", ");
+            }
+
+            WriteUnquoted(sb, tuple[i], depth, state);
+        }
+
+        if (!chained)
+        {
+            return;
+        }
+
+        sb.Append(", ");
+        if (depth + 1 < MaxDepth && type.GetProperty("Rest")?.GetValue(tuple) is ITuple rest)
+        {
+            WriteTupleItems(sb, rest, rest.GetType(), depth + 1, state);
+        }
+        else
+        {
+            sb.Append("...");
+        }
+    }
+
+    // DictionaryEntry keeps the "[key, value]" text its own ToString gave it, with the depth limit.
+    private static void WriteEntry(StringBuilder sb, DictionaryEntry entry, int depth, FormatState state)
+    {
+        if (depth >= MaxDepth)
+        {
+            sb.Append("[...]");
+            return;
+        }
+
+        sb.Append('[');
+        WriteUnquoted(sb, entry.Key, depth, state);
+        sb.Append(", ");
+        WriteUnquoted(sb, entry.Value, depth, state);
+        sb.Append(']');
+    }
+
+    // One item of a tuple or a DictionaryEntry. Text, numbers, dates and the like keep the plain text the value's own
+    // ToString gave them ("(1, a)", and nothing for null), because people and tests match on messages. Anything that
+    // can hold other values goes through Write one level down, so MaxDepth reaches it.
+    private static void WriteUnquoted(StringBuilder sb, object? item, int depth, FormatState state)
+    {
+        if (item is string or bool or char or IFormattable or Type)
+        {
+            WriteToString(sb, item);
+        }
+        else if (item is not null)
+        {
+            Write(sb, item, depth + 1, state);
+        }
     }
 
     private static void WriteRemainder(StringBuilder sb, IEnumerator enumerator, object source, int shown)
