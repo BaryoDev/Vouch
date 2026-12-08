@@ -125,12 +125,17 @@ public class FormatterTests
     [Fact] public void Huge_BigInteger_is_still_cut() => Assert.EndsWith("0... (101 more chars)", Formatter.Format(BigInteger.Pow(10, 300)));
 
     [Fact]
+    public void Huge_BigInteger_inside_a_tuple_is_cut_on_its_own() =>
+        Assert.EndsWith("0... (101 more chars), 1)", Formatter.Format((BigInteger.Pow(10, 300), 1)));
+
+    [Fact]
     public void Numbers_inside_a_tuple_or_entry_do_not_follow_the_culture()
     {
         Assert.Equal("(1.5, -2)", FormatUnder(new CultureInfo("de-DE"), (1.5, -2)));
         Assert.Equal("(-1.5, -2.5, -3.5, -5, -6, -7)", FormatUnder(OddNumbers(), (-1.5, -2.5m, -3.5f, -5L, (short)-6, (sbyte)-7)));
         Assert.Equal("(-1.5, -5, -5, -1.5)", FormatUnder(OddNumbers(), Tuple.Create((Half)(-1.5), (Int128)(-5), (nint)(-5), new NFloat(-1.5))));
         Assert.Equal("(-5, <1.5; -2.5>, <1.5, -2.5>)", FormatUnder(OddNumbers(), (new BigInteger(-5), new Complex(1.5, -2.5), new Vector2(1.5f, -2.5f))));
+        Assert.Equal("(<1.5, -2.5, 3>, <1, 2, 3, -4.5>)", FormatUnder(OddNumbers(), (new Vector3(1.5f, -2.5f, 3f), new Vector4(1f, 2f, 3f, -4.5f))));
         Assert.Equal("(NaN, Infinity)", FormatUnder(OddNumbers(), (double.NaN, double.PositiveInfinity)));
         Assert.Equal("[k, -1.5]", FormatUnder(OddNumbers(), new System.Collections.DictionaryEntry("k", (Half)(-1.5))));
         Assert.Equal("[-1.5, -5]", FormatUnder(OddNumbers(), new System.Collections.DictionaryEntry(-1.5, -5)));
@@ -679,6 +684,27 @@ public class FormatterConfigurationTests
         public override string ToString() => "labelled";
     }
 
+    // The next three have a ToString of their own that is not an override, so the one a caller reaches is still Tuple's.
+    public class Hiding(object value) : Tuple<object>(value)
+    {
+        public new string ToString() => "hidden";
+    }
+
+    public class GenericText(object value) : Tuple<object>(value)
+    {
+        public string ToString<T>() => typeof(T).Name;
+    }
+
+    public class StaticText(object value) : Tuple<object>(value)
+    {
+        public static new string ToString() => "static";
+    }
+
+    public class HidingLabelled : Labelled
+    {
+        public new string ToString() => "hidden";
+    }
+
     // Answers ITuple itself: one item more than the type has, and an indexer that throws for the first.
     public class Lying() : Tuple<int, int>(1, 2), ITuple
     {
@@ -719,6 +745,19 @@ public class FormatterConfigurationTests
     [Fact]
     public void Tuple_subclass_with_its_own_ToString_keeps_it() => Isolated(() =>
         Assert.Equal("labelled", Formatter.Format(new Labelled())));
+
+    // Only an override is the subclass's own ToString. Anything else leaves Tuple's nested ToString in place.
+    [Fact]
+    public void Tuple_subclass_that_hides_ToString_stops_at_max_depth() => Isolated(() =>
+    {
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new Hiding(inner))));
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new GenericText(inner))));
+        Assert.Equal("(((((...)))))", Formatter.Format(Nest(50, inner => new StaticText(inner))));
+    });
+
+    [Fact]
+    public void Tuple_subclass_with_an_override_further_up_keeps_it() => Isolated(() =>
+        Assert.Equal("labelled", Formatter.Format(new HidingLabelled())));
 
     [Fact]
     public void Item_count_comes_from_the_tuple_type_and_a_throwing_item_stays_in_its_place() => Isolated(() =>

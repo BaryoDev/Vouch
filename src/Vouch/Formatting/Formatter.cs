@@ -418,19 +418,28 @@ internal static class Formatter
         return candidate is not null && typeof(ITuple).IsAssignableFrom(candidate) ? candidate : null;
     }
 
-    // The tuple type a value is printed as. A subclass with its own ToString keeps it, and gives null here.
+    // The tuple type a value is printed as. A subclass that overrides ToString keeps its own text, and gives null here.
+    // One that only hides ToString, or has a generic or static one, still answers with Tuple's nested ToString, so it
+    // prints as a tuple.
     [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Looks up ToString(), which every type has, and only reads its declaring type. If the lookup finds nothing the value prints as a tuple.")]
+        Justification = "Looks for an override of ToString() on the classes between the value's type and the tuple. If trimming removed it, or the lookup finds nothing, the value prints as a tuple.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Same lookup, on a base type.")]
     private static Type? PrintedTuple(Type type)
     {
         var tuple = BaseTuple(type);
-        if (tuple is null || tuple == type)
+        for (var declaring = type; tuple is not null && declaring is not null && declaring != tuple; declaring = declaring.BaseType)
         {
-            return tuple;
+            foreach (var method in declaring.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                if (method.Name == nameof(ToString) && method.GetBaseDefinition().DeclaringType == typeof(object))
+                {
+                    return null;
+                }
+            }
         }
 
-        var declaring = type.GetMethod(nameof(ToString), Type.EmptyTypes)?.DeclaringType;
-        return declaring is null || declaring == tuple ? tuple : null;
+        return tuple;
     }
 
     // System.Tuple and System.ValueTuple. Their own ToString makes one nested call per level, so it is not used.
@@ -466,14 +475,12 @@ internal static class Formatter
                 sb.Append(", ");
             }
 
-            var start = sb.Length;
             try
             {
                 WriteUnquoted(sb, tuple[i], depth, state);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                sb.Length = start;
                 sb.Append("<threw ").Append(ex.GetType().Name).Append('>');
             }
         }
