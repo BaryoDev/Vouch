@@ -147,6 +147,16 @@ public class FormatterTests
     [Fact] public void Lazy_is_not_evaluated() => Assert.Equal("Lazy<Int32> { IsValueCreated = false }", Formatter.Format(new Lazy<int>(() => throw new InvalidOperationException())));
 
     [Fact]
+    public void Safe_only_type_without_its_safe_member_prints_the_type_name_and_reads_nothing()
+    {
+        var value = new ValueTaskWithoutIsCompleted();
+        Assert.Equal("ValueTaskWithoutIsCompleted", Formatter.Format(value));
+        Assert.Equal(0, value.Reads());
+    }
+
+    [Fact] public void Pending_value_task_prints_only_IsCompleted() => Assert.Equal("ValueTask<Int32> { IsCompleted = false }", Formatter.Format(new ValueTask<int>(new TaskCompletionSource<int>().Task)));
+
+    [Fact]
     public void Shared_child_is_not_a_cycle()
     {
         var shared = new Node();

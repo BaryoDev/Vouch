@@ -206,9 +206,17 @@ internal static class Formatter
             {
                 WriteSequence(sb, enumerable, depth, state);
             }
-            else if (PrintSafeMembers(type) is { } safe)
+            else if (SafeMemberName(type) is not null)
             {
-                WriteObject(sb, value, type, depth, state, safe);
+                if (PrintSafeMembers(type) is { } safe)
+                {
+                    WriteObject(sb, value, type, depth, state, safe);
+                }
+                else
+                {
+                    // The safe member is gone (trimming). The other members can block or run a factory, so none is read.
+                    sb.Append(TypeName(type));
+                }
             }
             else if (!PrintIsRecord(type) && !IsAnonymous(type) && OverridesToString(type))
             {
@@ -495,29 +503,41 @@ internal static class Formatter
         sb.Append(" }");
     }
 
-    [RequiresUnreferencedCode(TrimMessages.Members)]
-    private static MemberGetter[]? SafeMembers(Type type)
+    // The one member that is safe to read on a type whose other members block (Task<T>.Result) or run code (Lazy<T>.Value).
+    private static string? SafeMemberName(Type type)
     {
-        string? name = null;
         if (typeof(Task).IsAssignableFrom(type))
         {
-            name = nameof(Task.Status);
-        }
-        else if (type.Namespace == "System.Threading.Tasks" && type.Name.StartsWith("ValueTask", StringComparison.Ordinal))
-        {
-            name = nameof(Task.IsCompleted);
-        }
-        else if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Lazy<>))
-        {
-            name = "IsValueCreated";
+            return nameof(Task.Status);
         }
 
+        if (type.Namespace == "System.Threading.Tasks" && type.Name.StartsWith("ValueTask", StringComparison.Ordinal))
+        {
+            return nameof(Task.IsCompleted);
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Lazy<>))
+        {
+            return "IsValueCreated";
+        }
+
+        return null;
+    }
+
+    [RequiresUnreferencedCode(TrimMessages.Members)]
+    [DynamicDependency(nameof(Task.Status), typeof(Task))]
+    [DynamicDependency(nameof(ValueTask.IsCompleted), typeof(ValueTask))]
+    [DynamicDependency(nameof(ValueTask.IsCompleted), typeof(ValueTask<>))]
+    [DynamicDependency("IsValueCreated", typeof(Lazy<>))]
+    private static MemberGetter[]? SafeMembers(Type type)
+    {
+        var name = SafeMemberName(type);
         var property = name is null ? null : type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
         return property is null ? null : [new MemberGetter(property)];
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "Used only while writing a failure message, to pick how a value prints. A member removed by trimming makes the value print as a plain object. It is not used to decide whether an assertion passes.")]
+        Justification = "Used only while writing a failure message, to pick how a value prints. SafeMembers keeps the members it looks up; if one is missing anyway the value prints as its type name. It is not used to decide whether an assertion passes.")]
     private static MemberGetter[]? PrintSafeMembers(Type type) => SafeMembers(type);
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",
