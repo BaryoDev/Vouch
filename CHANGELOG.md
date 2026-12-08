@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `BeEquivalentTo` no longer builds its table of compared pairs for graphs of small objects (#48). One record allocates 960 B, down from 1,600 B, and 100 reordered records 87,648 B, down from 165,312 B. A shared subgraph is still compared once when comparing it again would cost 16 nested comparisons or more, and a smaller one is compared again each time it is reached.
+
 ## 0.4.0
 
 This release adds the first opt-in package from #20. Vouch itself has no changes since 0.3.0.
