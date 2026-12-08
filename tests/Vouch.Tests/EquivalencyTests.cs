@@ -1471,12 +1471,12 @@ public class EquivalencyTests
         public long Id { get; init; }
     }
 
-    public sealed class OwnThreeThenSharedRow
+    public sealed class SharedAmongOwnRow
     {
         public EqPerson? Mine1 { get; init; }
+        public CountedNode? Shared { get; init; }
         public EqPerson? Mine2 { get; init; }
         public EqPerson? Mine3 { get; init; }
-        public CountedNode? Shared { get; init; }
         public long Id { get; init; }
     }
 
@@ -1686,7 +1686,7 @@ public class EquivalencyTests
 
     // Each row's own object finishes before the shared one, so the first kept pair is never reached again.
     // It gives way after Equivalency.MemoKeepShort others, and the third kept pair is the shared one: 12 walks, 120 reads.
-    // With a kept pair that never gives way it is 3,000, and with long stays only it is 610.
+    // With a kept pair that never gives way it is 2,410, and with long stays only it is 610.
     [Fact]
     public void Shared_object_behind_an_object_of_the_row_is_found_when_the_kept_pair_gives_way()
     {
@@ -1699,45 +1699,46 @@ public class EquivalencyTests
         Assert.InRange(reads.Reads, 10, 200);
     }
 
-    // Each row has three objects of its own before the shared one, so a row finishes five small pairs and the shared
-    // one is the fourth. A kept pair that gives way after 16 or 180 others is replaced one place further on in the
-    // row each time, so it takes the two short stays and four long ones before the shared pair is kept and the next
-    // row finds it: 152 walks, 1,520 reads. If a long stay never ends, or the short stays come back after it, it is
-    // a walk a row, 3,000.
+    // Each row has an object of its own, then the shared one, then two more of its own, so a row finishes five small
+    // pairs and the shared one is the second. A kept pair that gives way after 16 or 180 others is replaced one or
+    // two places further on in the row each time, so it takes the two short stays and two long ones before the shared
+    // pair is kept and the next row finds it: 80 walks, 800 reads. If a long stay never ends, or the short stays come
+    // back after it, the shared pair is never the kept one and only the work count stops the walks, at 1,450 reads.
     [Fact]
-    public void Shared_object_behind_three_objects_of_the_row_is_found_after_the_long_stays()
+    public void Shared_object_among_objects_of_the_row_is_found_after_the_long_stays()
     {
         var reads = new ReadCount();
         var a = new CountedNode(reads) { Value = 1 };
         var b = new CountedNode(reads) { Value = 1 };
-        List<OwnThreeThenSharedRow> Rows(CountedNode shared) => Enumerable.Range(0, 300).Select(i => new OwnThreeThenSharedRow
+        List<SharedAmongOwnRow> Rows(CountedNode shared) => Enumerable.Range(0, 300).Select(i => new SharedAmongOwnRow
         {
             Mine1 = new EqPerson { Id = i },
+            Shared = shared,
             Mine2 = new EqPerson { Id = i },
             Mine3 = new EqPerson { Id = i },
-            Shared = shared,
             Id = i,
         }).ToList();
         var left = Rows(a);
         var right = Rows(b);
         Bounded(() => { left.Should().BeEquivalentTo(right); return 0; });
-        Assert.InRange(reads.Reads, 10, 2000);
+        Assert.InRange(reads.Reads, 10, 1100);
     }
 
     // 200 lookup objects in turn: 399 other small pairs finish between two reaches of one, so no kept pair is found.
-    // The work passes Equivalency.MemoAllWork at row 524. From there every equal pair is settled and each lookup is
-    // walked once more: 723 walks, 7,230 reads. Settling from the start reads 2,000, and never doing so 10,000.
+    // The list of 1,000 rows counts 1,001 by itself, so the work passes Equivalency.MemoAllWork in row 12. From there
+    // every equal pair is settled and each lookup is walked once more: 211 walks, 2,110 reads. Settling from the
+    // start reads 2,000, never doing so 10,000, and a switch at 2,048 reads 7,230.
     [Fact]
     public void Lookup_objects_too_many_to_keep_are_settled_once_the_comparison_is_large()
     {
         var reads = new ReadCount();
         var (left, right) = RowsHoldingInTurn(200, 1000, reads);
         Bounded(() => { left.Should().BeEquivalentTo(right); return 0; });
-        Assert.InRange(reads.Reads, 2000, 8000);
+        Assert.InRange(reads.Reads, 2000, 3000);
     }
 
     // 300 objects in turn, each with a string of 4,096 characters. A string that long counts 16, so each pair is
-    // large and is settled when first walked: 300 walks, 600 reads. With strings not counted it is a walk a row, 1,200.
+    // large and is settled when first walked: 300 walks, 600 reads. With strings not counted it is 1,020.
     [Fact]
     public void Shared_object_with_a_long_string_is_walked_once()
     {
@@ -1753,8 +1754,8 @@ public class EquivalencyTests
     }
 
     // 300 chains of 6 objects in turn, each object with 16 members. 16 members count 2, so a chain is 18 and is
-    // settled when first walked: 300 walks, 3,600 reads. With members not counted a chain is 6, and the first 207
-    // are walked again: 6,072 reads.
+    // settled when first walked: 300 walks, 3,600 reads. With members not counted a chain is 6, and the
+    // first ones are walked again: 4,310 reads.
     [Fact]
     public void Shared_chain_of_wide_objects_is_walked_once()
     {

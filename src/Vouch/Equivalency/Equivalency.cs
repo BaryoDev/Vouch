@@ -28,8 +28,9 @@ internal static class Equivalency
     // Once a comparison has done this much work, or has found a kept pair shared, every equal pair is settled,
     // as it was before the kept pair existed. A pair first walked before that point has no entry, so after it
     // the pair can be walked again once for each greater depth it is reached at. The work added over settling
-    // every pair is bounded for a given depth limit, by about this much for each depth.
-    internal const int MemoAllWork = 2048;
+    // every pair is bounded for a given depth limit, by about this much for each depth. The 100 reordered records
+    // of the benchmark count 951 and have to stay under it to allocate no dictionary.
+    internal const int MemoAllWork = 1024;
 
     // The shifts that turn a member count and a string length into work.
     internal const int MemberWorkShift = 3;
