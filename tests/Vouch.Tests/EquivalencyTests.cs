@@ -1471,6 +1471,15 @@ public class EquivalencyTests
         public long Id { get; init; }
     }
 
+    public sealed class OwnThreeThenSharedRow
+    {
+        public EqPerson? Mine1 { get; init; }
+        public EqPerson? Mine2 { get; init; }
+        public EqPerson? Mine3 { get; init; }
+        public CountedNode? Shared { get; init; }
+        public long Id { get; init; }
+    }
+
     public sealed class TextNode
     {
         private readonly ReadCount _reads;
@@ -1662,13 +1671,17 @@ public class EquivalencyTests
     // pairs outlive. The third kept pair stays for Equivalency.MemoKeepLong and is found. From there every equal pair
     // is settled, and each lookup is walked once more: 34 walks, 340 reads. Settling from the start reads 90,
     // and walking a lookup for every row reads 3,000.
-    [Fact]
-    public void Lookup_objects_held_by_rows_in_turn_are_walked_a_bounded_number_of_times()
+    // 50 lookup objects in turn: 99 others finish between two reaches, so it takes a stay of 100 or more to find one.
+    // 116 walks, 1,160 reads. Settling from the start reads 500, and a long stay of 60 reads 3,000.
+    [Theory]
+    [InlineData(9, 90, 400)]
+    [InlineData(50, 500, 1500)]
+    public void Lookup_objects_held_by_rows_in_turn_are_walked_a_bounded_number_of_times(int lookups, int least, int most)
     {
         var reads = new ReadCount();
-        var (left, right) = RowsHoldingInTurn(9, 300, reads);
+        var (left, right) = RowsHoldingInTurn(lookups, 300, reads);
         Bounded(() => { left.Should().BeEquivalentTo(right); return 0; });
-        Assert.InRange(reads.Reads, 90, 400);
+        Assert.InRange(reads.Reads, least, most);
     }
 
     // Each row's own object finishes before the shared one, so the first kept pair is never reached again.
@@ -1684,6 +1697,31 @@ public class EquivalencyTests
         var right = Enumerable.Range(0, 300).Select(i => new OwnThenSharedRow { Mine = new EqPerson { Id = i }, Shared = b, Id = i }).ToList();
         Bounded(() => { left.Should().BeEquivalentTo(right); return 0; });
         Assert.InRange(reads.Reads, 10, 200);
+    }
+
+    // Each row has three objects of its own before the shared one, so a row finishes five small pairs and the shared
+    // one is the fourth. A kept pair that gives way after 16 or 180 others is replaced one place further on in the
+    // row each time, so it takes the two short stays and four long ones before the shared pair is kept and the next
+    // row finds it: 152 walks, 1,520 reads. If a long stay never ends, or the short stays come back after it, it is
+    // a walk a row, 3,000.
+    [Fact]
+    public void Shared_object_behind_three_objects_of_the_row_is_found_after_the_long_stays()
+    {
+        var reads = new ReadCount();
+        var a = new CountedNode(reads) { Value = 1 };
+        var b = new CountedNode(reads) { Value = 1 };
+        List<OwnThreeThenSharedRow> Rows(CountedNode shared) => Enumerable.Range(0, 300).Select(i => new OwnThreeThenSharedRow
+        {
+            Mine1 = new EqPerson { Id = i },
+            Mine2 = new EqPerson { Id = i },
+            Mine3 = new EqPerson { Id = i },
+            Shared = shared,
+            Id = i,
+        }).ToList();
+        var left = Rows(a);
+        var right = Rows(b);
+        Bounded(() => { left.Should().BeEquivalentTo(right); return 0; });
+        Assert.InRange(reads.Reads, 10, 2000);
     }
 
     // 200 lookup objects in turn: 399 other small pairs finish between two reaches of one, so no kept pair is found.

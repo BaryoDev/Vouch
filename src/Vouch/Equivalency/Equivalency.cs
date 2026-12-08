@@ -26,8 +26,9 @@ internal static class Equivalency
     internal const int MemoKeepLong = 180;
 
     // Once a comparison has done this much work, or has found a kept pair shared, every equal pair is settled,
-    // as it was before the kept pair existed. A shared pair can be walked again only before that point and once
-    // more after it, so the work added over settling every pair is bounded by twice this.
+    // as it was before the kept pair existed. A pair first walked before that point has no entry, so after it
+    // the pair can be walked again once for each greater depth it is reached at. The work added over settling
+    // every pair is bounded for a given depth limit, by about this much for each depth.
     internal const int MemoAllWork = 2048;
 
     // The shifts that turn a member count and a string length into work.
