@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A failure message stops below `MaxDepth` for nested `KeyValuePair`, `Tuple`, `ValueTuple` and `DictionaryEntry` values, and for a class that derives from `System.Tuple`. Before, these had no depth limit: 1,000 nested pairs printed 1,000 levels although `MaxDepth` is 3, and deeply nested pairs, tuples or entries overflowed the stack and killed the test process (20,000 pairs were enough). A pair, tuple or entry that sits exactly at `MaxDepth` prints as before, so `Lines = [(a, 1)]` inside a list of orders still shows the line. One level further down it prints `{...}`, `(...)` or `[...]`.
+- `Half`, `Int128`, `nint`, `NFloat`, `BigInteger`, `Complex`, `Vector2`, `Vector3` and `Vector4` values are written with the invariant culture, like the other number types. Before, `((Half)1.5).Should().Be((Half)2.5)` printed `2,5` and `1,5` under de-DE, and a negative `Int128`, `nint` or `BigInteger` took the culture's minus sign.
+- A number or a date inside a `Tuple`, `ValueTuple` or `DictionaryEntry` is written with the invariant culture: `(1.5, -2)` under de-DE, where it printed `(1,5, -2)`. The text is the one the invariant culture always gave, `(1.5, 5)` and `(10/19/2026 20:30:15)`. Under en-US a number item prints as before. A `DateTime`, `DateTimeOffset` or `TimeOnly` item prints 24-hour time where en-US printed `8:30:15 PM`, and an infinite `double`, `float` or `Half` item prints `Infinity` where en-US printed the infinity sign.
+- Under Native AOT a `KeyValuePair` prints its key and value, where it printed `<threw NullReferenceException>`, and a tuple or a `DictionaryEntry` prints its items, where it printed its type name and `{ }`.
+
+These still follow the machine culture: `Quaternion`, `Plane`, `Matrix3x2`, `Vector<T>`, `System.Drawing.Point` and `PointF`, the minus sign of an enum that holds an undefined negative value, and a type of your own whose `ToString` follows it.
+
+### Changed
+
+- A tuple or `DictionaryEntry` item that can hold other values (a collection, a pair, a record or another object) is written by the formatter, so the depth limit reaches it. `(new List<int> { 1, 2 }, "a")` prints `([1, 2], a)` where it printed the list's type name. A pair inside a tuple prints `(["k"] = 1)` where it printed `([k, 1])`. A record item prints its text members quoted, `(Row { Code = "BBB", Qty = 2 })`. A `Lazy<T>` or `Task` item prints as it does outside a tuple, `(Lazy<Int32> { IsValueCreated = false })`. Text, enum, `Guid`, `TimeSpan` and null items print as before: `(1, a)`, `(1, )`.
+- Each tuple item is cut at 200 characters. Before, the whole tuple was cut at 200.
+- A tuple item that throws while it is written prints `<threw X>` in its own place, `(<threw InvalidOperationException>, 1)`. Before, the whole tuple printed `<threw InvalidOperationException>`. An item whose `ToString` returns null prints `null` where it printed nothing.
+- A `System.Tuple` with eight or more items counts each `Rest` as one level. At the default `MaxDepth` it prints up to 28 items and then `...`, and one that sits exactly at `MaxDepth` prints 7 items and then `...`. A `ValueTuple` of any length prints every item, as before.
+- A `ValueTuple` with eight type arguments whose `Rest` is the empty `ValueTuple` prints `(1, 2, 3, 4, 5, 6, 7)` where it printed `(1, 2, 3, 4, 5, 6, 7, )`.
+- In a trimmed or Native AOT app an object inside a tuple prints the way an object prints there on its own, which can be without its members: `({ })` for an anonymous type in a trimmed app, where the tuple printed `({ Id = 1 })`.
+
 ## 0.4.0
 
 This release adds the first opt-in package from #20. Vouch itself has no changes since 0.3.0.

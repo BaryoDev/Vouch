@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Vouch.Sdk;
 
@@ -175,9 +176,9 @@ internal static class Formatter
             case long l: sb.Append(l.ToString(Invariant)).Append('L'); return;
             case int or short or byte or sbyte or ushort or uint or ulong:
                 sb.Append(((IFormattable)value).ToString(null, Invariant)); return;
-            case Half or Int128 or UInt128 or nint or nuint:
+            case Half or Int128 or UInt128 or nint or nuint or NFloat:
                 sb.Append(((IFormattable)value).ToString(null, Invariant)); return;
-            case BigInteger or Complex:
+            case BigInteger or Complex or Vector2 or Vector3 or Vector4:
                 AppendCapped(sb, ((IFormattable)value).ToString(null, Invariant)); return;
             case DateTime dt: sb.Append(dt.ToString("o", Invariant)); return;
             case DateTimeOffset dto: sb.Append(dto.ToString("o", Invariant)); return;
@@ -207,9 +208,9 @@ internal static class Formatter
             {
                 WriteKeyValuePair(sb, value, type, depth, state);
             }
-            else if (value is ITuple tuple && type.Assembly == typeof(ITuple).Assembly)
+            else if (value is ITuple tuple && PrintedTuple(type) is { } tupleType)
             {
-                WriteTuple(sb, tuple, type, depth, state);
+                WriteTuple(sb, tuple, tupleType, depth, state);
             }
             else if (value is DictionaryEntry entry)
             {
@@ -374,26 +375,68 @@ internal static class Formatter
         sb.Append('}');
     }
 
+    // A pair, a tuple or an entry sitting exactly at MaxDepth still prints, so a message can show what differs there.
+    // Whatever it holds that can hold more prints its own marker one level down, which is where nesting stops.
     [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Only runs while writing a failure message. If trimming removed Key or Value the formatter prints '<threw ...>' for that value; it never changes whether an assertion passes.")]
+        Justification = "Only runs while writing a failure message. The DynamicDependency attributes keep Key and Value; if one is missing anyway the formatter prints '<trimmed>' in its place. It never changes whether an assertion passes.")]
+    [DynamicDependency("Key", typeof(KeyValuePair<,>))]
+    [DynamicDependency("Value", typeof(KeyValuePair<,>))]
     private static void WriteKeyValuePair(StringBuilder sb, object pair, Type type, int depth, FormatState state)
     {
-        if (depth >= MaxDepth)
+        if (depth > MaxDepth)
         {
             sb.Append("{...}");
             return;
         }
 
         sb.Append('[');
-        Write(sb, type.GetProperty("Key")!.GetValue(pair), depth + 1, state);
+        WritePairPart(sb, pair, type.GetProperty("Key"), depth, state);
         sb.Append("] = ");
-        Write(sb, type.GetProperty("Value")!.GetValue(pair), depth + 1, state);
+        WritePairPart(sb, pair, type.GetProperty("Value"), depth, state);
+    }
+
+    private static void WritePairPart(StringBuilder sb, object pair, PropertyInfo? part, int depth, FormatState state)
+    {
+        if (part is null)
+        {
+            sb.Append("<trimmed>");
+            return;
+        }
+
+        Write(sb, part.GetValue(pair), depth + 1, state);
+    }
+
+    // System.Tuple or System.ValueTuple, or the one a class derives from. Null for any other ITuple.
+    private static Type? BaseTuple(Type type)
+    {
+        var candidate = type;
+        while (candidate is not null && candidate.Assembly != typeof(ITuple).Assembly)
+        {
+            candidate = candidate.BaseType;
+        }
+
+        return candidate is not null && typeof(ITuple).IsAssignableFrom(candidate) ? candidate : null;
+    }
+
+    // The tuple type a value is printed as. A subclass with its own ToString keeps it, and gives null here.
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Looks up ToString(), which every type has, and only reads its declaring type. If the lookup finds nothing the value prints as a tuple.")]
+    private static Type? PrintedTuple(Type type)
+    {
+        var tuple = BaseTuple(type);
+        if (tuple is null || tuple == type)
+        {
+            return tuple;
+        }
+
+        var declaring = type.GetMethod(nameof(ToString), Type.EmptyTypes)?.DeclaringType;
+        return declaring is null || declaring == tuple ? tuple : null;
     }
 
     // System.Tuple and System.ValueTuple. Their own ToString makes one nested call per level, so it is not used.
     private static void WriteTuple(StringBuilder sb, ITuple tuple, Type type, int depth, FormatState state)
     {
-        if (depth >= MaxDepth)
+        if (depth > MaxDepth)
         {
             sb.Append("(...)");
             return;
@@ -405,15 +448,17 @@ internal static class Formatter
     }
 
     // A System.Tuple with eight type arguments keeps items 8 and up in Rest, itself a tuple, and a Rest typed as object
-    // can chain without end. Its Length and its indexer follow that chain by recursion, so they are not asked past
-    // item 7 and each Rest counts as one level. A ValueTuple nests only as deep as its type, so it is read whole.
+    // can chain without end. Its Length and its indexer follow that chain by recursion, and a subclass can answer them
+    // with anything, so the item count comes from the type and each Rest counts as one level.
+    // A ValueTuple nests only as deep as its type and cannot be derived from, so it is read whole.
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Only runs while writing a failure message. The DynamicDependency keeps Rest; if it is missing anyway the formatter prints '...' for items 8 and up. It never changes whether an assertion passes.")]
     [DynamicDependency("Rest", typeof(Tuple<,,,,,,,>))]
     private static void WriteTupleItems(StringBuilder sb, ITuple tuple, Type type, int depth, FormatState state)
     {
-        var chained = !type.IsValueType && type.GetGenericArguments().Length == 8;
-        var count = chained ? 7 : tuple.Length;
+        var arity = type.GetGenericArguments().Length;
+        var chained = !type.IsValueType && arity == 8;
+        var count = type.IsValueType ? tuple.Length : chained ? 7 : arity;
         for (var i = 0; i < count; i++)
         {
             if (i > 0)
@@ -421,7 +466,16 @@ internal static class Formatter
                 sb.Append(", ");
             }
 
-            WriteUnquoted(sb, tuple[i], depth, state);
+            var start = sb.Length;
+            try
+            {
+                WriteUnquoted(sb, tuple[i], depth, state);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                sb.Length = start;
+                sb.Append("<threw ").Append(ex.GetType().Name).Append('>');
+            }
         }
 
         if (!chained)
@@ -430,9 +484,11 @@ internal static class Formatter
         }
 
         sb.Append(", ");
-        if (depth + 1 < MaxDepth && type.GetProperty("Rest")?.GetValue(tuple) is ITuple rest)
+        if (depth + 1 <= MaxDepth
+            && type.GetProperty("Rest")?.GetValue(tuple) is ITuple rest
+            && BaseTuple(rest.GetType()) is { } restType)
         {
-            WriteTupleItems(sb, rest, rest.GetType(), depth + 1, state);
+            WriteTupleItems(sb, rest, restType, depth + 1, state);
         }
         else
         {
@@ -443,7 +499,7 @@ internal static class Formatter
     // DictionaryEntry keeps the "[key, value]" text its own ToString gave it, with the depth limit.
     private static void WriteEntry(StringBuilder sb, DictionaryEntry entry, int depth, FormatState state)
     {
-        if (depth >= MaxDepth)
+        if (depth > MaxDepth)
         {
             sb.Append("[...]");
             return;
@@ -456,12 +512,16 @@ internal static class Formatter
         sb.Append(']');
     }
 
-    // One item of a tuple or a DictionaryEntry. Text, numbers, dates and the like keep the plain text the value's own
-    // ToString gave them ("(1, a)", and nothing for null), because people and tests match on messages. Anything that
-    // can hold other values goes through Write one level down, so MaxDepth reaches it.
+    // One item of a tuple or a DictionaryEntry. It keeps the plain text the value's own ToString gave it ("(1, a)",
+    // nothing for null, "True"), because people and tests match on messages. A number or a date gets that text with
+    // the invariant culture. Anything that can hold other values goes through Write one level down, so MaxDepth reaches it.
     private static void WriteUnquoted(StringBuilder sb, object? item, int depth, FormatState state)
     {
-        if (item is string or bool or char or IFormattable or Type)
+        if (IsNumberOrDate(item))
+        {
+            AppendCapped(sb, ((IFormattable)item).ToString(null, Invariant));
+        }
+        else if (item is string or bool or char or IFormattable or Type)
         {
             WriteToString(sb, item);
         }
@@ -470,6 +530,12 @@ internal static class Formatter
             Write(sb, item, depth + 1, state);
         }
     }
+
+    // The types whose own ToString follows the machine culture and that Write prints with the invariant one.
+    private static bool IsNumberOrDate([NotNullWhen(true)] object? item) =>
+        item is decimal or double or float or long or int or short or byte or sbyte or ushort or uint or ulong
+            or Half or Int128 or UInt128 or nint or nuint or NFloat or BigInteger or Complex or Vector2 or Vector3 or Vector4
+            or DateTime or DateTimeOffset or DateOnly or TimeOnly;
 
     private static void WriteRemainder(StringBuilder sb, IEnumerator enumerator, object source, int shown)
     {
