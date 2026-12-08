@@ -530,13 +530,15 @@ internal static class Formatter
     // One item of a tuple or a DictionaryEntry. It keeps the plain text the value's own ToString gave it ("(1, a)",
     // nothing for null, "True"), because people and tests match on messages. A number or a date gets that text with
     // the invariant culture. Anything that can hold other values goes through Write one level down, so MaxDepth reaches it.
+    // That includes a formattable class that derives from System.Tuple and keeps Tuple's ToString.
     private static void WriteUnquoted(StringBuilder sb, object? item, int depth, FormatState state)
     {
         if (IsNumberOrDate(item))
         {
             AppendCapped(sb, ((IFormattable)item).ToString(null, Invariant));
         }
-        else if (item is string or bool or char or IFormattable or Type)
+        else if (item is string or bool or char or Type
+            || (item is IFormattable && !(item is ITuple && PrintedTuple(item.GetType()) is not null)))
         {
             WriteToString(sb, item);
         }

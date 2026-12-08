@@ -781,6 +781,47 @@ public class FormatterConfigurationTests
         object? ITuple.this[int index] => throw new InvalidOperationException();
     }
 
+    // Formattable, with the ToString() it inherits from Tuple, which makes one nested call per level.
+    public class Formattable(object value) : Tuple<object>(value), IFormattable
+    {
+        public string ToString(string? format, IFormatProvider? formatProvider) => "formatted";
+    }
+
+    public class FormattableChained(object rest) : Tuple<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, rest), IFormattable
+    {
+        public string ToString(string? format, IFormatProvider? formatProvider) => "formatted";
+    }
+
+    public class FormattableLabelled() : Tuple<int>(1), IFormattable
+    {
+        public override string ToString() => "labelled";
+
+        public string ToString(string? format, IFormatProvider? formatProvider) => "formatted";
+    }
+
+    // As an item of a tuple or an entry, a formattable value prints its own ToString(). For a tuple class that only
+    // inherits it, that is Tuple's, so the item has to be written as a tuple or the depth limit is lost.
+    [Fact]
+    public void Formattable_tuple_class_as_an_item_stops_at_max_depth() => Isolated(() =>
+    {
+        var deep = new Formattable(Nest(50, inner => new Boxed(inner)));
+        Assert.Equal("(((((...)))))", Formatter.Format(Tuple.Create<object>(deep)));
+        Assert.Equal("(((((...)))))", Formatter.Format(ValueTuple.Create<object>(deep)));
+        Assert.Equal("[((((...)))), ((((...))))]", Formatter.Format(new System.Collections.DictionaryEntry(deep, deep)));
+
+        var chain = new FormattableChained(Nest(50, inner => new Chained(inner is ITuple ? inner : Tuple.Create(inner))));
+        Assert.Equal("((1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, ...))", Formatter.Format(Tuple.Create<object>(chain)));
+    });
+
+    [Fact]
+    public void Shallow_formattable_tuple_class_as_an_item_prints_as_before() => Isolated(() =>
+    {
+        Assert.Equal("((1), a)", Formatter.Format((new Formattable(1), "a")));
+        Assert.Equal("((x))", Formatter.Format(Tuple.Create<object>(new Formattable("x"))));
+        Assert.Equal("(labelled)", Formatter.Format(ValueTuple.Create(new FormattableLabelled())));
+        Assert.Equal("[labelled, (1)]", Formatter.Format(new System.Collections.DictionaryEntry(new FormattableLabelled(), new Formattable(1))));
+    });
+
     [Fact]
     public void Class_deriving_from_a_tuple_prints_as_a_tuple_and_stops_at_max_depth() => Isolated(() =>
     {
