@@ -146,6 +146,64 @@ public class FormatterTests
 
     [Fact] public void Lazy_is_not_evaluated() => Assert.Equal("Lazy<Int32> { IsValueCreated = false }", Formatter.Format(new Lazy<int>(() => throw new InvalidOperationException())));
 
+    // Runs act as trimming leaves things when it removed the safe member: the formatter's lookup finds nothing on this thread.
+    internal static T WithoutSafeMembers<T>(Func<T> act)
+    {
+        Formatter.SafeMemberLookupFails = true;
+        try
+        {
+            return act();
+        }
+        finally
+        {
+            Formatter.SafeMemberLookupFails = false;
+        }
+    }
+
+    [Fact]
+    public void Lazy_whose_safe_member_was_not_found_prints_the_type_name_and_is_not_evaluated()
+    {
+        var runs = 0;
+        var lazy = new Lazy<int>(() => ++runs);
+
+        Assert.Equal("Lazy<Int32>", WithoutSafeMembers(() => Formatter.Format(lazy)));
+        Assert.Equal(0, runs);
+    }
+
+    [Fact]
+    public void ValueTask_whose_safe_member_was_not_found_prints_the_type_name() =>
+        Assert.Equal("ValueTask<Int32>", WithoutSafeMembers(() => Formatter.Format(new ValueTask<int>(7))));
+
+    [Fact]
+    public async Task Unfinished_task_whose_safe_member_was_not_found_prints_the_type_name_and_does_not_block()
+    {
+        var format = Task.Run(() => WithoutSafeMembers(() => Formatter.Format(new TaskCompletionSource<int>().Task)));
+        var finished = await Task.WhenAny(format, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(format, finished);
+        Assert.Equal("Task<Int32>", await format);
+    }
+
+    private sealed class HidingLazy() : Lazy<int>(() => 1)
+    {
+        public new string IsValueCreated => "hidden";
+    }
+
+    [Fact] public void Lazy_subclass_that_hides_IsValueCreated_prints_the_real_one() => Assert.Equal("HidingLazy { IsValueCreated = false }", Formatter.Format(new HidingLazy()));
+
+    [Fact] public void Task_subclass_that_hides_Status_prints_the_real_one() => Assert.Equal("HidingTask { Status = Created }", Formatter.Format(new EquivalencyTests.HidingTask()));
+
+    [Fact]
+    public void Lazy_subclass_is_not_evaluated()
+    {
+        var runs = 0;
+        Assert.Equal("Lazy<Int32, String> { IsValueCreated = false }", Formatter.Format(new Lazy<int, string>(() => ++runs, "meta")));
+        Assert.Equal(0, runs);
+    }
+
+    [Fact] public void Type_that_looks_like_ValueTask_by_name_prints_as_an_ordinary_object() => Assert.Equal("ValueTaskLookalike { Id = 1, IsCompleted = true }", Formatter.Format(new ValueTaskLookalike { Id = 1 }));
+
+    [Fact] public void Pending_value_task_prints_only_IsCompleted() => Assert.Equal("ValueTask<Int32> { IsCompleted = false }", Formatter.Format(new ValueTask<int>(new TaskCompletionSource<int>().Task)));
+
     [Fact]
     public void Shared_child_is_not_a_cycle()
     {

@@ -1963,6 +1963,153 @@ public class EquivalencyTests
         Assert.Contains("Typo", msg);
     }
 
+    public class ValueTaskBox { public ValueTask<int>[]? Items { get; set; } }
+
+    public sealed class HidingTask : Task<int>
+    {
+        public HidingTask() : base(() => 1) { }
+
+        public new string Status => "hidden";
+    }
+
+    private sealed class TaskBound<T> where T : Task;
+
+    [Theory]
+    [InlineData(typeof(Task))]
+    [InlineData(typeof(Task<int>))]
+    [InlineData(typeof(HidingTask))]
+    [InlineData(typeof(ValueTask))]
+    [InlineData(typeof(ValueTask<int>))]
+    [InlineData(typeof(Lazy<int>))]
+    [InlineData(typeof(Lazy<int, string>))]
+    public void Task_ValueTask_and_Lazy_types_are_safe_only_and_compared_with_Equals(Type type)
+    {
+        Assert.True(Formatter.IsSafeOnly(type));
+        Assert.Equal(TypeKind.Equatable, MemberCache.Classify(type));
+    }
+
+    [Theory]
+    [InlineData(typeof(Task[]))]
+    [InlineData(typeof(Task<int>[]))]
+    [InlineData(typeof(ValueTask[]))]
+    [InlineData(typeof(ValueTask<int>[]))]
+    [InlineData(typeof(ValueTask<int>[][]))]
+    [InlineData(typeof(ValueTask<int>[,]))]
+    [InlineData(typeof(Lazy<int>[]))]
+    [InlineData(typeof(Lazy<int, string>[]))]
+    public void Arrays_of_safe_only_types_are_sequences(Type type)
+    {
+        Assert.False(Formatter.IsSafeOnly(type));
+        Assert.Equal(TypeKind.Sequence, MemberCache.Classify(type));
+    }
+
+    [Fact]
+    public void Types_that_no_value_can_have_are_not_safe_only()
+    {
+        Assert.False(Formatter.IsSafeOnly(typeof(Task<>)));
+        Assert.False(Formatter.IsSafeOnly(typeof(ValueTask<>)));
+        Assert.False(Formatter.IsSafeOnly(typeof(Lazy<>)));
+        Assert.False(Formatter.IsSafeOnly(typeof(TaskBound<>).GetGenericArguments()[0]));
+        Assert.False(Formatter.IsSafeOnly(typeof(Task<int>).MakeByRefType()));
+        Assert.False(Formatter.IsSafeOnly(typeof(ValueTask<int>).MakeByRefType()));
+        Assert.False(Formatter.IsSafeOnly(typeof(ValueTask<int>).MakePointerType()));
+        Assert.False(Formatter.IsSafeOnly(typeof(ValueTask<int>?)));
+    }
+
+    [Fact]
+    public void Equal_arrays_of_ValueTask_are_equivalent()
+    {
+        new[] { new ValueTask<int>(1) }.Should().BeEquivalentTo(new[] { new ValueTask<int>(1) });
+        new[] { new[] { new ValueTask<int>(1) } }.Should().BeEquivalentTo(new[] { new[] { new ValueTask<int>(1) } });
+        new { Items = new[] { ValueTask.CompletedTask } }.Should().BeEquivalentTo(new { Items = new[] { ValueTask.CompletedTask } });
+        new ValueTaskBox { Items = [new ValueTask<int>(1), new ValueTask<int>(2)] }
+            .Should().BeEquivalentTo(new ValueTaskBox { Items = [new ValueTask<int>(1), new ValueTask<int>(2)] });
+    }
+
+    [Fact]
+    public void Different_arrays_of_ValueTask_are_not_equivalent()
+    {
+        Assert.Throws<VouchException>(() => new[] { new ValueTask<int>(1) }.Should().BeEquivalentTo(new[] { new ValueTask<int>(2) }));
+        Assert.Throws<VouchException>(() => new ValueTaskBox { Items = [new ValueTask<int>(1)] }.Should().BeEquivalentTo(new ValueTaskBox { Items = [new ValueTask<int>(2)] }));
+    }
+
+    [Fact]
+    public void ComparingByMembers_rejects_an_array_of_ValueTask()
+    {
+        var options = new EquivalencyOptions<ValueTaskBox>(EquivalencyOptions.Default);
+        Assert.Throws<ArgumentException>(() => options.ComparingByMembers<ValueTask<int>[]>());
+    }
+
+    [Fact]
+    public void Task_subclass_that_hides_Status_is_compared_with_Equals()
+    {
+        var task = new HidingTask();
+        task.Should().BeEquivalentTo(task);
+        Assert.Throws<VouchException>(() => task.Should().BeEquivalentTo(new HidingTask()));
+    }
+
+    [Fact]
+    public void Lazy_subclass_is_compared_with_Equals_and_its_factory_does_not_run()
+    {
+        var runs = 0;
+        var subject = new Lazy<int, string>(() => ++runs, "meta");
+        var expected = new Lazy<int, string>(() => ++runs, "meta");
+
+        var failure = Record.Exception(() => subject.Should().BeEquivalentTo(expected));
+
+        Assert.Equal(0, runs);
+        Assert.IsType<VouchException>(failure);
+        subject.Should().BeEquivalentTo(subject);
+        Assert.Equal(0, runs);
+    }
+
+    // ShapeOf remembers a type's kind for the whole process. These two are compared by no other test,
+    // so what the next tests see depends on them alone.
+    private sealed class OnlyHereLazy(Func<int> factory) : Lazy<int>(factory);
+
+    private sealed class OnlyHereTask() : Task<int>(() => 1);
+
+    [Fact]
+    public void Safe_only_types_are_classified_the_same_when_the_safe_member_was_not_found()
+    {
+        foreach (var type in new[] { typeof(Task<int>), typeof(ValueTask<int>), typeof(Lazy<int>), typeof(Lazy<int, string>) })
+        {
+            Assert.Equal(TypeKind.Equatable, FormatterTests.WithoutSafeMembers(() => MemberCache.Classify(type)));
+        }
+    }
+
+    [Fact]
+    public void Lazy_whose_safe_member_was_not_found_is_compared_with_Equals_and_its_factory_does_not_run()
+    {
+        var runs = 0;
+        var subject = new OnlyHereLazy(() => ++runs);
+        var expected = new OnlyHereLazy(() => ++runs);
+
+        var failure = FormatterTests.WithoutSafeMembers(() => Record.Exception(() => subject.Should().BeEquivalentTo(expected)));
+
+        Assert.Equal(0, runs);
+        Assert.Contains("was OnlyHereLazy, expected OnlyHereLazy", Assert.IsType<VouchException>(failure).Message);
+    }
+
+    [Fact]
+    public async Task Unfinished_task_whose_safe_member_was_not_found_is_compared_with_Equals_and_does_not_block()
+    {
+        // The task is never started, so reading Result would block for good.
+        var compare = Task.Run(() => FormatterTests.WithoutSafeMembers(
+            () => Record.Exception(() => new OnlyHereTask().Should().BeEquivalentTo(new OnlyHereTask()))));
+        var finished = await Task.WhenAny(compare, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(compare, finished);
+        Assert.Contains("was OnlyHereTask, expected OnlyHereTask", Assert.IsType<VouchException>(await compare).Message);
+    }
+
+    [Fact]
+    public void Type_that_looks_like_ValueTask_by_name_is_compared_by_members()
+    {
+        Assert.False(Formatter.IsSafeOnly(typeof(ValueTaskLookalike)));
+        new ValueTaskLookalike { Id = 1 }.Should().BeEquivalentTo(new ValueTaskLookalike { Id = 1 });
+        Assert.Throws<VouchException>(() => new ValueTaskLookalike { Id = 1 }.Should().BeEquivalentTo(new ValueTaskLookalike { Id = 2 }));
+    }
+
     [Fact]
     public void ComparingByMembers_rejects_scalars_and_collections()
     {

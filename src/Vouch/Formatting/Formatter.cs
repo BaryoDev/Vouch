@@ -206,9 +206,17 @@ internal static class Formatter
             {
                 WriteSequence(sb, enumerable, depth, state);
             }
-            else if (PrintSafeMembers(type) is { } safe)
+            else if (SafeMember(type) is not null)
             {
-                WriteObject(sb, value, type, depth, state, safe);
+                if (PrintSafeMembers(type) is { } safe)
+                {
+                    WriteObject(sb, value, type, depth, state, safe);
+                }
+                else
+                {
+                    // The safe member is gone (trimming). The other members can block or run a factory, so none is read.
+                    sb.Append(TypeName(type));
+                }
             }
             else if (!PrintIsRecord(type) && !IsAnonymous(type) && OverridesToString(type))
             {
@@ -495,29 +503,63 @@ internal static class Formatter
         sb.Append(" }");
     }
 
-    [RequiresUnreferencedCode(TrimMessages.Members)]
-    private static MemberGetter[]? SafeMembers(Type type)
+    // The one member that is safe to read on a type whose other members block (Task<T>.Result) or run code (Lazy<T>.Value),
+    // and the type that declares it. Only the type of a value can match: a Task, ValueTask, ValueTask<T>, or a Lazy<T>,
+    // and subclasses of Task and Lazy<T>. Arrays, pointers, by-ref types, open generic types and generic parameters never do.
+    private static (Type Declaring, string Name)? SafeMember(Type type)
     {
-        string? name = null;
-        if (typeof(Task).IsAssignableFrom(type))
+        if (type.HasElementType || type.ContainsGenericParameters)
         {
-            name = nameof(Task.Status);
-        }
-        else if (type.Namespace == "System.Threading.Tasks" && type.Name.StartsWith("ValueTask", StringComparison.Ordinal))
-        {
-            name = nameof(Task.IsCompleted);
-        }
-        else if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Lazy<>))
-        {
-            name = "IsValueCreated";
+            return null;
         }
 
-        var property = name is null ? null : type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+        if (typeof(Task).IsAssignableFrom(type))
+        {
+            return (typeof(Task), nameof(Task.Status));
+        }
+
+        if (type == typeof(ValueTask) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>)))
+        {
+            return (type, nameof(ValueTask.IsCompleted));
+        }
+
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(Lazy<>))
+            {
+                return (current, "IsValueCreated");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// For tests only: makes the lookup in <see cref="SafeMembers"/> find nothing on the current thread,
+    /// which is what trimming does when it removes the safe member.
+    /// </summary>
+    [ThreadStatic]
+    internal static bool SafeMemberLookupFails;
+
+    // The member is looked up on the type that declares it, so a subclass that hides it with another member does not matter.
+    [RequiresUnreferencedCode(TrimMessages.Members)]
+    [DynamicDependency(nameof(Task.Status), typeof(Task))]
+    [DynamicDependency(nameof(ValueTask.IsCompleted), typeof(ValueTask))]
+    [DynamicDependency(nameof(ValueTask.IsCompleted), typeof(ValueTask<>))]
+    [DynamicDependency("IsValueCreated", typeof(Lazy<>))]
+    private static MemberGetter[]? SafeMembers(Type type)
+    {
+        if (SafeMember(type) is not { } member || SafeMemberLookupFails)
+        {
+            return null;
+        }
+
+        var property = member.Declaring.GetProperty(member.Name, BindingFlags.Public | BindingFlags.Instance);
         return property is null ? null : [new MemberGetter(property)];
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "Used only while writing a failure message, to pick how a value prints. A member removed by trimming makes the value print as a plain object. It is not used to decide whether an assertion passes.")]
+        Justification = "Used only while writing a failure message, to pick how a value prints. SafeMembers keeps the members it looks up; if one is missing anyway the value prints as its type name. It is not used to decide whether an assertion passes.")]
     private static MemberGetter[]? PrintSafeMembers(Type type) => SafeMembers(type);
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",
@@ -532,8 +574,8 @@ internal static class Formatter
         return declaring is not null && declaring != typeof(object) && declaring != typeof(ValueType);
     }
 
-    [RequiresUnreferencedCode(TrimMessages.Members)]
-    internal static bool IsSafeOnly(Type type) => SafeMembers(type) is not null;
+    // By type alone, so equivalency classifies these the same way whether or not trimming left the safe member.
+    internal static bool IsSafeOnly(Type type) => SafeMember(type) is not null;
 
     internal static bool IsAnonymous(Type type) =>
         type.IsDefined(typeof(CompilerGeneratedAttribute), false) && type.Name.Contains("AnonymousType", StringComparison.Ordinal);

@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- A failure message that prints a `Task`, `ValueTask` or `Lazy<T>` keeps its safe member (`Status`, `IsCompleted`, `IsValueCreated`) in a trimmed or Native AOT app, and prints the type name alone if that member is missing anyway. Before, a missing member made the message read every public property, so a pending `Task<T>` could block on `Result` and a `Lazy<T>` could run its factory (#52). Under Native AOT these values printed as `Task<Int32> { }`; they now print `Task<Int32> { Status = WaitingForActivation }`.
+- `BeEquivalentTo` compares a `Task`, `ValueTask` or `Lazy<T>` with `Equals` whether or not trimming left its safe member, so it no longer reads `Result` or `Value` when that member is missing (#52).
+- `BeEquivalentTo` on a `Lazy<T>` subclass, such as `Lazy<T, TMetadata>`, no longer reads `Value`, so it does not run the factory. It compares the two with `Equals`, as it does for `Lazy<T>`, so two separate lazies that would produce equal values are no longer equivalent. A failure message prints such a value as `Lazy<Int32, String> { IsValueCreated = false }`, with the `IsValueCreated` that `Lazy<T>` declares; before, it printed what `Lazy<T>.ToString()` returns (#52).
+- A `Task` subclass that hides `Status` with a property of another type gets a verdict from `BeEquivalentTo`, and a failure message prints the task's own `Status`. Before, `BeEquivalentTo` threw `AmbiguousMatchException` and the message printed `<threw AmbiguousMatchException>`. `ComparingByMembers<T>()` for such a subclass no longer throws either: as for any task, it reads every member, `Result` included (#52).
+
 ### Changed
 
+- Only `ValueTask` and `ValueTask<T>` are treated as value tasks. Before, any type in namespace `System.Threading.Tasks` whose name starts with "ValueTask" and that has a public `IsCompleted` property was printed with `IsCompleted` alone and compared with `Equals`. Such a type is now printed and compared like any other type (#52).
 - `BeEquivalentTo` creates its table of compared pairs only when it is needed (#48). One record allocates 960 B, down from 1,600 B, and 100 reordered records 87,648 B, down from 165,312 B. The comparison keeps a count of its work: one for each object, collection and dictionary it walks, one for each item and entry, one for every 8 members of an object and one for every 256 characters of a string. An equal pair that counts 16 or more is recorded when it is first compared. A smaller one is recorded when it is reached again while it is the one pair the comparison keeps. Once that happens, or once the count reaches 1,024, every equal pair is recorded, as all of them were before this change. A pair first compared before that point has no record, so after it the pair can be compared again once for each greater depth it is reached at. The work added over recording every pair is bounded for a given depth limit, by about 1,024 of the count for each depth, whatever the size of the graph. That is the price of the smaller figures: a list or a set of rows with fewer than 1,022 items that goes round 91 or more small shared objects reads up to 3.5 times as many members as before, and from 1,022 items it reads the same. 7 members or a string of 255 characters add nothing to the count. The result and the failure message do not change.
 
 ## 0.4.0
