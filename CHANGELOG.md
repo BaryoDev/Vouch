@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A type that has a generic method beside the one Vouch looks up no longer breaks the lookup. `BeEquivalentTo` on a class with an `Equals(object)` override and a generic `Equals<T>(object)`, or on a record struct with a generic `PrintMembers<T>(StringBuilder)`, threw `AmbiguousMatchException` instead of giving a verdict. A failure message printed such a value, and a class with a `ToString()` override and a generic `ToString<T>()`, as `<threw AmbiguousMatchException>`. They are now compared and printed like any other type. A class whose only `ToString` is generic prints its members, `Row { V = 1 }`, where it printed its type name.
+
 ## 0.5.0
 
 The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.

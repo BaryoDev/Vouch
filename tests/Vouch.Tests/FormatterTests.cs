@@ -341,6 +341,43 @@ public class FormatterTests
         static IEnumerable<int> Boom() { yield return 1; throw new InvalidOperationException(); }
         Assert.Equal("[1<threw InvalidOperationException>]", Formatter.Format(Boom()));
     }
+
+    public class ToStringAndGenericToString
+    {
+        public int V;
+        public override string ToString() => "own text";
+        public string ToString<T>() => "generic";
+    }
+
+    public class OnlyGenericToString
+    {
+        public int V;
+        public string ToString<T>() => "generic";
+    }
+
+    public class EqualsAndGenericEquals
+    {
+        public int V;
+        public override bool Equals(object? obj) => obj is EqualsAndGenericEquals other && other.V == V;
+        public bool Equals<T>(object? obj) => false;
+        public override int GetHashCode() => V;
+    }
+
+    public record struct RecordStructWithGenericPrintMembers(int A)
+    {
+        public bool PrintMembers<T>(StringBuilder builder) => false;
+    }
+
+    // Each lookup asked for a method by name and parameter types alone, and a generic method of the same name
+    // and parameters made it throw AmbiguousMatchException. The value printed as <threw AmbiguousMatchException>.
+    [Fact]
+    public void Generic_method_with_the_name_of_a_looked_up_method_does_not_break_the_message()
+    {
+        Assert.Equal("own text", Formatter.Format(new ToStringAndGenericToString { V = 1 }));
+        Assert.Equal("OnlyGenericToString { V = 1 }", Formatter.Format(new OnlyGenericToString { V = 1 }));
+        Assert.Equal("EqualsAndGenericEquals { V = 1 }", Formatter.Format(new EqualsAndGenericEquals { V = 1 }));
+        Assert.Equal("RecordStructWithGenericPrintMembers { A = 1 }", Formatter.Format(new RecordStructWithGenericPrintMembers(1)));
+    }
 }
 
 public record Till(int Cents);
