@@ -2118,4 +2118,47 @@ public class EquivalencyTests
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<List<int>>());
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<int>());
     }
+
+    public class HiddenBase
+    {
+        public object? Id { get; set; }
+        public int Code;
+    }
+
+    public class HiddenDerived : HiddenBase
+    {
+        public new int Id { get; set; }
+        public new string Code = "";
+    }
+
+    private static HiddenDerived Hiding(int id, object baseId, string code = "c", int baseCode = 5)
+    {
+        var derived = new HiddenDerived { Id = id, Code = code };
+        HiddenBase hidden = derived;
+        hidden.Id = baseId;
+        hidden.Code = baseCode;
+        return derived;
+    }
+
+    // Reflection lists HiddenBase.Id and HiddenBase.Code as well. Both names were looked up on the subject and gave
+    // the derived member, so the derived value was compared with the hidden one: Id was 1, expected "a".
+    [Fact]
+    public void Member_hidden_with_new_is_not_compared_against_the_member_that_hides_it() =>
+        Hiding(1, "a").Should().BeEquivalentTo(Hiding(1, "a"));
+
+    [Fact]
+    public void Member_that_hides_another_is_compared_once()
+    {
+        var subject = Hiding(1, "a");
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected HiddenDerived, but:\n  Id was 1, expected 2.\n  Code was \"c\", expected \"d\".",
+            Message(() => subject.Should().BeEquivalentTo(Hiding(2, "a", "d"))));
+    }
+
+    [Fact]
+    public void Hidden_base_member_is_left_out_of_the_comparison_and_of_the_message()
+    {
+        Hiding(1, "a", "c", 5).Should().BeEquivalentTo(Hiding(1, "b", "c", 6));
+        Assert.Equal("HiddenDerived { Id = 1, Code = \"c\" }", Formatter.Format(Hiding(1, "a")));
+    }
 }

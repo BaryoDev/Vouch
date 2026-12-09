@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `BeEquivalentTo` compares a member that hides a base member with `new` once, as the derived member. Before, a base member hidden by one of another type was listed too and looked up on the subject by name, which gave the derived member, so two identical objects failed with `Id was 1, expected "a"` and a difference in the hidden base member went unseen. The hidden base member is now left out of the comparison, and a failure message prints `Derived { Id = 1 }` where it printed `Derived { Id = 1, Id = "a" }`.
+
 ## 0.5.0
 
 The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.
