@@ -141,7 +141,7 @@ public class FormatterTests
         Assert.Equal("[-1.5, -5]", FormatUnder(OddNumbers(), new System.Collections.DictionaryEntry(-1.5, -5)));
     }
 
-    // Under the invariant culture this is the text a date item always had. Under any other culture it was that culture's.
+    // A date item prints the way the same date prints on its own, in every culture.
     [Theory]
     [InlineData("de-DE")]
     [InlineData("en-US")]
@@ -149,10 +149,26 @@ public class FormatterTests
     public void Dates_inside_a_tuple_or_entry_do_not_follow_the_culture(string culture)
     {
         var moment = new DateTime(2026, 10, 19, 20, 30, 15, DateTimeKind.Utc);
-        Assert.Equal("(10/19/2026 20:30:15)", FormatUnder(new CultureInfo(culture), ValueTuple.Create(moment)));
-        Assert.Equal("(10/19/2026 20:30:15 +08:00)", FormatUnder(new CultureInfo(culture), Tuple.Create(new DateTimeOffset(2026, 10, 19, 20, 30, 15, TimeSpan.FromHours(8)))));
-        Assert.Equal("(10/19/2026, 20:30)", FormatUnder(new CultureInfo(culture), (new DateOnly(2026, 10, 19), new TimeOnly(20, 30, 15))));
-        Assert.Equal("[10/19/2026 20:30:15, 10/19/2026]", FormatUnder(new CultureInfo(culture), new System.Collections.DictionaryEntry(moment, new DateOnly(2026, 10, 19))));
+        Assert.Equal("(2026-10-19T20:30:15.0000000Z)", FormatUnder(new CultureInfo(culture), ValueTuple.Create(moment)));
+        Assert.Equal("(2026-10-19T20:30:15.0000000+08:00)", FormatUnder(new CultureInfo(culture), Tuple.Create(new DateTimeOffset(2026, 10, 19, 20, 30, 15, TimeSpan.FromHours(8)))));
+        Assert.Equal("(2026-10-19, 20:30:15.0000000)", FormatUnder(new CultureInfo(culture), (new DateOnly(2026, 10, 19), new TimeOnly(20, 30, 15))));
+        Assert.Equal("[2026-10-19T20:30:15.0000000Z, 2026-10-19]", FormatUnder(new CultureInfo(culture), new System.Collections.DictionaryEntry(moment, new DateOnly(2026, 10, 19))));
+    }
+
+    // The invariant default text drops the fraction of a second, and a TimeOnly's seconds too, so the two halves
+    // of a failure message read the same.
+    [Fact]
+    public void Date_items_that_differ_only_in_part_of_a_second_print_differently()
+    {
+        var early = new DateTime(2026, 1, 1, 10, 0, 1);
+        var late = early.AddMilliseconds(5);
+        Assert.NotEqual(Formatter.Format((1, early)), Formatter.Format((1, late)));
+        Assert.NotEqual(Formatter.Format(Tuple.Create(new DateTimeOffset(early, TimeSpan.Zero))), Formatter.Format(Tuple.Create(new DateTimeOffset(late, TimeSpan.Zero))));
+        Assert.NotEqual(Formatter.Format((1, new TimeOnly(10, 0, 1))), Formatter.Format((1, new TimeOnly(10, 0, 2))));
+        var subject = (1, early);
+        Assert.Equal(
+            "Expected subject to be (1, 2026-01-01T10:00:01.0050000), but found (1, 2026-01-01T10:00:01.0000000).",
+            Assert.Throws<VouchException>(() => subject.Should().Be((1, late))).Message);
     }
 
     // Pins: only number and date items changed. Text stays unquoted, null prints nothing, bool keeps its capital,
