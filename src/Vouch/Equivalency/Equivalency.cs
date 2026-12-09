@@ -44,6 +44,23 @@ internal static class Equivalency
         return run.Total == 0;
     }
 
+    // For a negative assertion. False with a text in unfinished means the walk was cut short (a cyclic reference,
+    // the depth limit, the item cap, something that threw), so it does not show that the two differ.
+    [RequiresUnreferencedCode(TrimMessages.Equivalency)]
+    public static bool AreEquivalent(object? subject, object? expectation, EquivalencyOptions options, out string? unfinished)
+    {
+        var run = new Comparison(options, collect: false, 0, stopOnFirst: true, noteUnfinished: true);
+        run.CompareValues(subject, expectation);
+        unfinished = null;
+        if (run.Total != 0 && run.Differences.Count > 0)
+        {
+            var cut = run.Differences[0];
+            unfinished = cut.Path.Length > 0 ? cut.Path + " " + cut.Description : cut.Description;
+        }
+
+        return run.Total == 0;
+    }
+
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     public static void Require<TSubject, TExpectation>(TSubject subject, TExpectation expectation, Type expectedType, EquivalencyOptions options, string name)
     {
@@ -181,6 +198,14 @@ internal sealed class Comparison
         NoneSelected,
     }
 
+    // What Add keeps: nothing, every difference up to the cap, or only the first reason the walk was cut short.
+    private enum Keep : byte
+    {
+        Nothing,
+        Differences,
+        Unfinished,
+    }
+
     private struct Step
     {
         public Segment Kind;
@@ -224,7 +249,7 @@ internal sealed class Comparison
 
     private static readonly List<Difference> NoDifferences = new();
 
-    private readonly bool _collect;
+    private readonly Keep _keep;
     private readonly int _maxListed;
     private List<Difference>? _differences;
     private Caches? _caches;
@@ -243,10 +268,10 @@ internal sealed class Comparison
     private bool _quiet;
     private bool _stopOnFirst;
 
-    public Comparison(EquivalencyOptions options, bool collect, int maxListed, bool stopOnFirst)
+    public Comparison(EquivalencyOptions options, bool collect, int maxListed, bool stopOnFirst, bool noteUnfinished = false)
     {
         Options = options;
-        _collect = collect;
+        _keep = collect ? Keep.Differences : noteUnfinished ? Keep.Unfinished : Keep.Nothing;
         _maxListed = maxListed;
         _stopOnFirst = stopOnFirst;
         _quiet = !collect;
@@ -548,7 +573,8 @@ internal sealed class Comparison
             }
 
             // A subtree that hit an ignored cycle depends on the pairs above it, so it is not settled.
-            if (memoize && _ignoredCycles == cyclesBefore)
+            // At the cap the count no longer says whether this pair differed, so it is not settled either.
+            if (memoize && _ignoredCycles == cyclesBefore && Total != int.MaxValue)
             {
                 if (Total != before)
                 {
@@ -827,8 +853,24 @@ internal sealed class Comparison
 
     private void Add(Kind kind, object? actual, object? expected, string? name = null)
     {
-        Total++;
-        if (_quiet || !_collect || (_differences is not null && _differences.Count >= _maxListed))
+        // The count stops at the cap. One more would wrap it below zero, and the assertion would pass.
+        if (Total != int.MaxValue)
+        {
+            Total++;
+        }
+
+        if (_keep == Keep.Unfinished)
+        {
+            // Kept inside a probe too: a pair that could not be walked to the end is not known to differ.
+            if (_differences is null && kind is (Kind.Cycle or Kind.Depth or Kind.Threw or Kind.TooMany))
+            {
+                _differences = [new Difference(PathText(), Describe(kind, actual, expected, name))];
+            }
+
+            return;
+        }
+
+        if (_quiet || _keep == Keep.Nothing || (_differences is not null && _differences.Count >= _maxListed))
         {
             return;
         }

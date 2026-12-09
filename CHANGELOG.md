@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `NotBeEquivalentTo` and `NotContainEquivalentOf` on a collection no longer pass when the comparison was cut short by a cyclic reference, the depth limit, the item cap or a member that threw. Before, each of those counted as a difference, so two identical cyclic graphs were "not equivalent" and the assertion passed. It now fails and says what stopped it: `Expected xs not to be equivalent to [...], but the two could not be compared to the end: [0].Child.Parent is a cyclic reference.` It still passes when a difference is found before the comparison is cut short. `NotBeEquivalentTo(expected, o => o.IgnoringCyclicReferences())` walks a cyclic graph to the end.
+- `BeEquivalentTo` no longer passes when it counts more than `int.MaxValue` differences. An object with nine members that hold the same child, ten levels deep, counts one differing leaf 3,486,784,401 times. The count stopped at `int.MaxValue`, the next difference wrapped it below zero, and that read as no difference. The count now stays at `int.MaxValue`.
+
 ## 0.5.0
 
 The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.

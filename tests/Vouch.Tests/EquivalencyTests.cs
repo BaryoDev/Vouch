@@ -2118,4 +2118,120 @@ public class EquivalencyTests
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<List<int>>());
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<int>());
     }
+
+    public class CyNode { public string Name = ""; public CyNode? Parent; public CyNode? Child; }
+
+    // Value is read before Bad, and it throws only on the subject side of a pair whose subject is bad.
+    public class Flaky { public bool Bad; public int Value => Bad ? throw new InvalidOperationException("nope") : 1; }
+
+    public class NineWide { public object? A, B, C, D, E, F, G, H, I; public string? Z; }
+
+    private static CyNode Family(string name = "x")
+    {
+        var parent = new CyNode { Name = name };
+        parent.Child = new CyNode { Name = "c", Parent = parent };
+        return parent;
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_a_cyclic_reference()
+    {
+        var xs = new[] { Family() };
+        Assert.Equal(
+            "Expected xs not to be equivalent to [CyNode { Name = \"x\", Parent = null, Child = CyNode { Name = \"c\", Parent = <cycle CyNode>, Child = null } }], but the two could not be compared to the end: [0].Child.Parent is a cyclic reference.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { Family() })));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_the_depth_limit()
+    {
+        var xs = new[] { Chain(15) };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Next.Next.Next.Next.Next.Next.Next.Next.Next.Next is nested deeper than 10 levels.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { Chain(15) })));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_a_member_that_threw()
+    {
+        var xs = new[] { new ThrowingGetter() };
+        Assert.Equal(
+            "Expected xs not to be equivalent to [ThrowingGetter { Value = <threw InvalidOperationException> }], but the two could not be compared to the end: [0].Value threw InvalidOperationException: nope.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { new ThrowingGetter() })));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_still_passes_when_a_difference_is_found_before_the_cycle()
+    {
+        new[] { Family("x") }.Should().NotBeEquivalentTo(new[] { Family("y") });
+        new[] { Family("x") }.Should().NotContainEquivalentOf(Family("y"));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_with_cycles_ignored_reports_equal_cyclic_graphs_as_equivalent()
+    {
+        var xs = new[] { Family() };
+        Assert.EndsWith(", but it was.", Message(() => xs.Should().NotBeEquivalentTo(new[] { Family() }, o => o.IgnoringCyclicReferences())));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_reports_equivalent_when_every_item_found_a_match_it_could_walk()
+    {
+        // The good expectation meets the bad subject first and its getter throws. Both items then match the other one in full.
+        var xs = new[] { new Flaky { Bad = true }, new Flaky() };
+        Assert.EndsWith(", but it was.", Message(() => xs.Should().NotBeEquivalentTo(new object[] { new Flaky(), new { Bad = true } })));
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_does_not_pass_on_a_cyclic_reference()
+    {
+        var xs = new[] { new CyNode { Name = "other" }, Family() };
+        Assert.Equal(
+            "Expected xs not to contain an item equivalent to CyNode { Name = \"x\", Parent = null, Child = CyNode { Name = \"c\", Parent = <cycle CyNode>, Child = null } }, but the item at index 1 could not be compared to the end: Child.Parent is a cyclic reference.",
+            Message(() => xs.Should().NotContainEquivalentOf(Family())));
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_does_not_pass_on_the_depth_limit_or_a_member_that_threw()
+    {
+        var chains = new[] { Chain(15) };
+        Assert.EndsWith(
+            ", but the item at index 0 could not be compared to the end: Next.Next.Next.Next.Next.Next.Next.Next.Next.Next.Next is nested deeper than 10 levels.",
+            Message(() => chains.Should().NotContainEquivalentOf(Chain(15))));
+        var throwers = new[] { new ThrowingGetter() };
+        Assert.EndsWith(
+            ", but the item at index 0 could not be compared to the end: Value threw InvalidOperationException: nope.",
+            Message(() => throwers.Should().NotContainEquivalentOf(new ThrowingGetter())));
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_names_an_equivalent_item_before_one_it_could_not_compare()
+    {
+        var xs = new[] { new Flaky { Bad = true }, new Flaky() };
+        Assert.EndsWith(", but found one at index 1.", Message(() => xs.Should().NotContainEquivalentOf(new Flaky())));
+    }
+
+    [Fact]
+    public void Difference_count_stops_at_the_cap_and_the_assertion_still_fails()
+    {
+        // Nine members hold the same child for ten levels, so the one differing leaf is counted 9^10 times,
+        // more than an int holds. The root member read after that used to wrap the count below zero.
+        static NineWide Nine(int leaf, string root)
+        {
+            object node = new NineWide { A = leaf };
+            for (var i = 0; i < 10; i++)
+            {
+                node = new NineWide { A = node, B = node, C = node, D = node, E = node, F = node, G = node, H = node, I = node };
+            }
+
+            var top = (NineWide)node;
+            top.Z = root;
+            return top;
+        }
+
+        var subject = Nine(1, "left");
+        var message = Message(() => subject.Should().BeEquivalentTo(Nine(2, "right")));
+        Assert.StartsWith("Expected subject to be equivalent to the expected NineWide, but:\n  A.A.A.A.A.A.A.A.A.A.A was 1, expected 2.", message);
+        Assert.EndsWith("\n  ... and 2147483637 more differences", message);
+    }
 }
