@@ -2210,4 +2210,56 @@ public class EquivalencyTests
             "Expected subject to be equivalent to the expected anonymous type, but:\n  Bits[1] was false, expected true.",
             Message(() => subject.Should().BeEquivalentTo(new { Bits = new BitArray(new[] { true, true }) }, o => o.WithStrictOrdering())));
     }
+
+    private static Dictionary<string, int> IgnoreCaseKeys(params string[] keys)
+    {
+        var dictionary = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in keys)
+        {
+            dictionary[key] = 1;
+        }
+
+        return dictionary;
+    }
+
+    // The subject answers "a" and "A" with one entry, so both expected keys are found and the counts agree, 2 and 2.
+    [Fact]
+    public void Dictionary_key_that_no_expected_key_asked_for_is_reported_when_the_subject_folds_two_expected_keys()
+    {
+        var expected = new Dictionary<string, int> { ["a"] = 1, ["A"] = 1 };
+        var subject = IgnoreCaseKeys("a", "b");
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected Dictionary<String, Int32>, but:\n  has unexpected key \"b\".",
+            Message(() => subject.Should().BeEquivalentTo(expected)));
+        var nested = new { D = subject };
+        Assert.Equal(
+            "Expected nested to be equivalent to the expected anonymous type, but:\n  D has unexpected key \"b\".",
+            Message(() => nested.Should().BeEquivalentTo(new { D = expected })));
+        var sorted = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a"] = 1, ["b"] = 1 };
+        Assert.Throws<VouchException>(() => sorted.Should().BeEquivalentTo(expected));
+        var immutable = System.Collections.Immutable.ImmutableDictionary.CreateRange(StringComparer.OrdinalIgnoreCase, subject);
+        Assert.Throws<VouchException>(() => immutable.Should().BeEquivalentTo(expected));
+    }
+
+    // One expected key for each subject key, in another case. The subject's comparer is read, so this stays equivalent.
+    [Fact]
+    public void Dictionary_keys_in_another_case_are_still_found_through_the_subject_comparer()
+    {
+        var expected = new Dictionary<string, int> { ["A"] = 1, ["B"] = 1 };
+        IgnoreCaseKeys("a", "b").Should().BeEquivalentTo(expected);
+        new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a"] = 1, ["b"] = 1 }.Should().BeEquivalentTo(expected);
+        System.Collections.Immutable.ImmutableDictionary.CreateRange(StringComparer.OrdinalIgnoreCase, IgnoreCaseKeys("a", "b")).Should().BeEquivalentTo(expected);
+    }
+
+    // A ReadOnlyDictionary hides the comparer of the dictionary it wraps, so a key that the expectation does not
+    // hold as written is reported.
+    [Fact]
+    public void Dictionary_that_hides_its_comparer_needs_the_keys_as_written()
+    {
+        var subject = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(IgnoreCaseKeys("a", "b"));
+        subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["a"] = 1, ["b"] = 1 });
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected Dictionary<String, Int32>, but:\n  has unexpected key \"b\".",
+            Message(() => subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["a"] = 1, ["B"] = 1 })));
+    }
 }

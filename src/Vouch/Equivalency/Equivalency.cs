@@ -808,6 +808,96 @@ internal sealed class Comparison
                 }
             }
         }
+        else if (actual.Count == expected.Count)
+        {
+            var rules = KeyRules(subject);
+            if (rules is null || !rules.Equals(KeyRules(expectation)))
+            {
+                ReportKeysNeverAskedFor(actual, expected, rules);
+            }
+        }
+    }
+
+    // Every expected key was found and the counts agree. A subject that treats two expected keys as one (an
+    // ignore-case dictionary asked for "a" and "A") still has a key of its own that no expected key asked for.
+    // With the subject's comparer the answer is exact. Without it, a key the expectation does not hold is reported.
+    private void ReportKeysNeverAskedFor(DictionaryView actual, DictionaryView expected, object? rules)
+    {
+        ISet<object>? asked = null;
+        foreach (var entry in actual.Entries())
+        {
+            if (Stop)
+            {
+                return;
+            }
+
+            if (expected.TryGetValue(entry.Key, out _))
+            {
+                continue;
+            }
+
+            try
+            {
+                asked ??= AskedKeys(expected, rules);
+                if (asked is not null && asked.Contains(entry.Key))
+                {
+                    continue;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The comparer could not take these keys. The key counts as not asked for.
+            }
+
+            Add(Kind.UnexpectedKey, entry.Key, null);
+        }
+    }
+
+    // The comparer a dictionary looks its keys up with, where it says so in a public Comparer or KeyComparer property.
+    [RequiresUnreferencedCode(TrimMessages.Equivalency)]
+    private static object? KeyRules(object dictionary)
+    {
+        try
+        {
+            var shape = MemberCache.ShapeOf(dictionary.GetType());
+            return (shape.Find("Comparer") ?? shape.Find("KeyComparer"))?.Get(dictionary);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    // The expected keys in a set that treats keys the way the subject does, or null when its comparer cannot be used here.
+    private static ISet<object>? AskedKeys(DictionaryView expected, object? rules)
+    {
+        ISet<object> keys;
+        if (rules is IEqualityComparer equality)
+        {
+            keys = new HashSet<object>(new KeyEquality(equality));
+        }
+        else if (rules is IComparer order)
+        {
+            keys = new SortedSet<object>(Comparer<object>.Create(order.Compare));
+        }
+        else
+        {
+            return null;
+        }
+
+        foreach (var entry in expected.Entries())
+        {
+            keys.Add(entry.Key);
+        }
+
+        return keys;
+    }
+
+    private sealed class KeyEquality(IEqualityComparer inner) : IEqualityComparer<object>
+    {
+        public new bool Equals(object? x, object? y) => inner.Equals(x, y);
+
+        public int GetHashCode(object obj) => inner.GetHashCode(obj);
     }
 
     private static bool SameShape(object subject, Array expected)
