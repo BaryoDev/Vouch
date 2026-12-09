@@ -179,6 +179,7 @@ internal sealed class Comparison
         TooMany,
         NoMembers,
         NoneSelected,
+        Shape,
     }
 
     private struct Step
@@ -263,7 +264,9 @@ internal sealed class Comparison
             return direct;
         }
 
-        if (sequence is ICollection collection)
+        // CopyTo cannot fill an object[] from an array with more than one dimension, and a few collections
+        // (BitArray) refuse that target. Those are read by enumeration below.
+        if (sequence is ICollection collection && sequence is not Array { Rank: > 1 })
         {
             if (collection.Count > Equivalency.MaxItems)
             {
@@ -271,8 +274,14 @@ internal sealed class Comparison
             }
 
             var copy = new object?[collection.Count];
-            collection.CopyTo(copy, 0);
-            return copy;
+            try
+            {
+                collection.CopyTo(copy, 0);
+                return copy;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidCastException or ArrayTypeMismatchException)
+            {
+            }
         }
 
         var arrays = (_caches ??= new Caches()).Arrays ??= new Dictionary<object, object?[]>(ReferenceEqualityComparer.Instance);
@@ -724,6 +733,14 @@ internal sealed class Comparison
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     private void CompareSequences(object subject, object expectation)
     {
+        // The items of an array with more than one dimension are read in one run, so 2 by 2 and 1 by 4 would
+        // look the same from here on.
+        if (expectation is Array { Rank: > 1 } grid && !SameShape(subject, grid))
+        {
+            Add(Kind.Shape, subject, expectation);
+            return;
+        }
+
         var actual = Elements(subject);
         var expected = Elements(expectation);
         _work += expected.Length;
@@ -793,6 +810,45 @@ internal sealed class Comparison
         }
     }
 
+    private static bool SameShape(object subject, Array expected)
+    {
+        if (subject is not Array actual || actual.Rank != expected.Rank)
+        {
+            return false;
+        }
+
+        for (var d = 0; d < expected.Rank; d++)
+        {
+            if (actual.GetLength(d) != expected.GetLength(d))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string ShapeText(object? value)
+    {
+        if (value is not Array array)
+        {
+            return "not an array";
+        }
+
+        var sb = new StringBuilder("an array of ");
+        for (var d = 0; d < array.Rank; d++)
+        {
+            if (d > 0)
+            {
+                sb.Append(" by ");
+            }
+
+            sb.Append(array.GetLength(d));
+        }
+
+        return sb.ToString();
+    }
+
     internal static bool ScalarEquals(object subject, object expectation)
     {
         if (subject.Equals(expectation) || Numbers.Equal(subject, expectation))
@@ -849,6 +905,7 @@ internal sealed class Comparison
         Kind.TooMany => $"has more than {Equivalency.MaxItems} items, not compared",
         Kind.NoMembers => "has no members to compare",
         Kind.NoneSelected => "has no members found for comparison, all were excluded",
+        Kind.Shape => $"is {ShapeText(actual)}, expected {ShapeText(expected)}",
         _ => $"threw {actual!.GetType().Name}: {((Exception)actual).Message}",
     };
 

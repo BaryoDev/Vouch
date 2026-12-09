@@ -2161,4 +2161,53 @@ public class EquivalencyTests
         Hiding(1, "a", "c", 5).Should().BeEquivalentTo(Hiding(1, "b", "c", 6));
         Assert.Equal("HiddenDerived { Id = 1, Code = \"c\" }", Formatter.Format(Hiding(1, "a")));
     }
+
+    // Array.CopyTo into an object[] throws RankException for more than one dimension, and BitArray.CopyTo throws
+    // ArgumentException. Both were reported as "M threw RankException", which blamed the value under test.
+    [Fact]
+    public void Equal_arrays_with_two_dimensions_are_equivalent()
+    {
+        new { M = new int[,] { { 1, 2 }, { 3, 4 } } }.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 4 } } });
+        object top = new int[,] { { 1, 2 }, { 3, 4 } };
+        top.Should().BeEquivalentTo(new int[,] { { 1, 2 }, { 3, 4 } });
+    }
+
+    [Fact]
+    public void Arrays_with_two_dimensions_that_differ_name_the_item()
+    {
+        var subject = new { M = new int[,] { { 1, 2 }, { 3, 4 } } };
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  M[3] was 4, expected 5.",
+            Message(() => subject.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 5 } } }, o => o.WithStrictOrdering())));
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  M[3] expected 5 was not found.",
+            Message(() => subject.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 5 } } })));
+    }
+
+    [Fact]
+    public void Arrays_with_the_same_items_and_other_dimensions_are_not_equivalent()
+    {
+        var subject = new { M = new int[,] { { 1, 2 }, { 3, 4 } } };
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  M is an array of 2 by 2, expected an array of 1 by 4.",
+            Message(() => subject.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2, 3, 4 } } })));
+        var flat = new { M = new[] { 1, 2, 3, 4 } };
+        Assert.Equal(
+            "Expected flat to be equivalent to the expected anonymous type, but:\n  M is an array of 4, expected an array of 2 by 2.",
+            Message(() => flat.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 4 } } })));
+        var list = new { M = new List<int> { 1, 2, 3, 4 } };
+        Assert.Equal(
+            "Expected list to be equivalent to the expected anonymous type, but:\n  M is not an array, expected an array of 2 by 2.",
+            Message(() => list.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 4 } } })));
+    }
+
+    [Fact]
+    public void BitArray_values_are_compared_item_by_item()
+    {
+        var subject = new { Bits = new BitArray(new[] { true, false }) };
+        subject.Should().BeEquivalentTo(new { Bits = new BitArray(new[] { true, false }) });
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  Bits[1] was false, expected true.",
+            Message(() => subject.Should().BeEquivalentTo(new { Bits = new BitArray(new[] { true, true }) }, o => o.WithStrictOrdering())));
+    }
 }

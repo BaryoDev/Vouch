@@ -5,6 +5,7 @@
 ### Fixed
 
 - `BeEquivalentTo` compares a member that hides a base member with `new` once, as the derived member. Before, a base member hidden by one of another type was listed too and looked up on the subject by name, which gave the derived member, so two identical objects failed with `Id was 1, expected "a"` and a difference in the hidden base member went unseen. The hidden base member is now left out of the comparison, and a failure message prints `Derived { Id = 1 }` where it printed `Derived { Id = 1, Id = "a" }`.
+- `BeEquivalentTo` compares an array with more than one dimension, such as `int[,]`, and a `BitArray` item by item. Before, both failed with `M threw RankException` or `Bits threw ArgumentException`, also when the two values were equal. An array with more than one dimension is equivalent only to an array with the same dimensions: `M is an array of 2 by 2, expected an array of 1 by 4`. Its items are numbered in one run, row after row, so the last item of a 2 by 2 array is `M[3]`.
 
 ## 0.5.0
 
