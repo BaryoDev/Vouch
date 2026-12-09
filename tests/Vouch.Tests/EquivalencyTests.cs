@@ -2118,4 +2118,143 @@ public class EquivalencyTests
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<List<int>>());
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<int>());
     }
+
+    public sealed class CountedLeaf
+    {
+        private readonly ReadCount _reads;
+        private readonly int _value;
+
+        public CountedLeaf(int value, ReadCount reads)
+        {
+            _value = value;
+            _reads = reads;
+        }
+
+        public int Value { get { _reads.Reads++; return _value; } }
+    }
+
+    // Counts how often the engine copies the items out, like CountedItems, for items that are collections themselves.
+    public sealed class CountedList : ICollection
+    {
+        private readonly object[] _items;
+        private readonly ReadCount _copies;
+
+        public CountedList(object[] items, ReadCount copies)
+        {
+            _items = items;
+            _copies = copies;
+        }
+
+        public int Count => _items.Length;
+        public bool IsSynchronized => false;
+        public object SyncRoot => this;
+
+        public void CopyTo(Array array, int index)
+        {
+            _copies.Reads++;
+            _items.CopyTo(array, index);
+        }
+
+        public IEnumerator GetEnumerator() => _items.GetEnumerator();
+    }
+
+    public sealed class ListAndMember
+    {
+        public object[]? Items { get; set; }
+        public object? Child { get; set; }
+    }
+
+    // Each level is an array that holds the level below 8 times.
+    private static object SharedNest(object leaf, int levels)
+    {
+        var current = leaf;
+        for (var i = 0; i < levels; i++)
+        {
+            var next = new object[8];
+            Array.Fill(next, current);
+            current = next;
+        }
+
+        return current;
+    }
+
+    // Each expected item is tried in place and then against all 8 items, 9 probes of the same pair for a level.
+    // A probe that failed was not remembered, so 5 levels read the leaf 944,784 times. Now it is 18.
+    [Fact]
+    public void Shared_nested_collections_that_differ_are_walked_once_for_each_level()
+    {
+        var reads = new ReadCount();
+        var left = SharedNest(new CountedLeaf(1, reads), 5);
+        var right = SharedNest(new CountedLeaf(2, reads), 5);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
+        Assert.StartsWith("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...], ", msg);
+        Assert.InRange(reads.Reads, 2, 30);
+    }
+
+    // The same nest sits under a member, where it is walked to list its differences, and in a list, where it is probed.
+    // 5 levels read the leaf 1,062,866 times before, 218 now.
+    [Fact]
+    public void Shared_nest_held_by_a_member_and_a_list_is_not_walked_again_for_every_item()
+    {
+        var reads = new ReadCount();
+        object Build(int leaf)
+        {
+            object current = new CountedLeaf(leaf, reads);
+            for (var i = 0; i < 5; i++)
+            {
+                var items = new object[8];
+                Array.Fill(items, current);
+                current = new ListAndMember { Items = items, Child = current };
+            }
+
+            return current;
+        }
+
+        var left = Build(1);
+        var right = Build(2);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
+        Assert.StartsWith("Expected left to be equivalent to the expected ListAndMember, but:\n  Items[0] expected ListAndMember { Items = [", msg);
+        Assert.EndsWith("\n  ... and 31 more differences", msg);
+        Assert.InRange(reads.Reads, 2, 400);
+    }
+
+    // The nest is equal where it fits and is cut by the depth limit two levels further down. The pairs already known
+    // equal are also recorded as different from that depth on. 5 levels copied the lists 118,106 times before, 36 now.
+    [Fact]
+    public void Shared_nested_collections_cut_by_the_depth_limit_are_walked_once_for_each_level()
+    {
+        var copies = new ReadCount();
+        object Build()
+        {
+            object nest = new[] { 1 };
+            for (var i = 0; i < 5; i++)
+            {
+                var items = new object[8];
+                Array.Fill(items, nest);
+                nest = new CountedList(items, copies);
+            }
+
+            return new object[] { nest, new object[] { new object[] { nest } } };
+        }
+
+        var left = Build();
+        var right = Build();
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right, o => o.WithMaxDepth(7))));
+        Assert.Equal("Expected left to be equivalent to the expected Object[], but:\n  [1] expected [[[[...], [...], [...], [...], [...], [...], [...], [...]]]] was not found.", msg);
+        Assert.InRange(copies.Reads, 2, 60);
+    }
+
+    // The deep copy is probed first and fails on the depth limit. That must not stop the same pair from matching
+    // at the top, where it fits.
+    [Fact]
+    public void Pair_that_differs_only_past_the_depth_limit_still_matches_where_it_fits()
+    {
+        static object Deep(object nest) => new object[] { new object[] { new object[] { new object[] { nest } } } };
+        var nest = SharedNest(new[] { 1 }, 7);
+        var other = SharedNest(new[] { 1 }, 7);
+        var left = new object[] { nest, Deep(nest) };
+        var right = new object[] { Deep(other), other };
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
+        Assert.Equal("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...]]]] was not found.", msg);
+    }
 }

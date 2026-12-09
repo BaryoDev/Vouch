@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `BeEquivalentTo` no longer takes exponential time on nested collections that share items and differ. Each expected item is tried against every unused item of the subject, and a pair found different in such a trial was not remembered, so every level of nesting multiplied the work by about 9. An array that holds the same array 8 times took 8.7 seconds to fail at 7 levels and did not finish in 4 minutes at 9. A pair found different is now remembered for that depth and any greater one, and both fail in under 30 ms. The result and the failure message do not change. Not covered: the same shape when the shared item holds a cyclic reference, with or without `IgnoringCyclicReferences`.
+
 ## 0.5.0
 
 The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.
