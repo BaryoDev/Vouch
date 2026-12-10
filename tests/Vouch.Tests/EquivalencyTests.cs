@@ -2191,6 +2191,45 @@ public class EquivalencyTests
         Assert.InRange(reads.Reads, 2, 30);
     }
 
+    [Fact]
+    public void Shared_nested_collections_that_differ_are_walked_once_for_each_level_with_cycles_ignored()
+    {
+        var reads = new ReadCount();
+        var left = SharedNest(new CountedLeaf(1, reads), 5);
+        var right = SharedNest(new CountedLeaf(2, reads), 5);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right, o => o.IgnoringCyclicReferences())));
+        Assert.StartsWith("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...], ", msg);
+        Assert.InRange(reads.Reads, 2, 30);
+    }
+
+    public sealed class ProbeNode
+    {
+        public int V { get; set; }
+        public object? A { get; set; }
+        public object? B { get; set; }
+        public object?[]? L { get; set; }
+    }
+
+    // root.A = [p] probes p first: p.B is q, q.V differs, so p fails. root.B = q then lists q, and q.L = [p] probes
+    // p again with q above it. That reference back to q is ignored, so p matches there. The difference found the
+    // first time does not hold under another stack, and was reported as "B.L[0] ... was not found".
+    [Fact]
+    public void Pair_found_different_is_not_reused_under_another_stack_when_cycles_are_ignored()
+    {
+        static ProbeNode Build(int qv)
+        {
+            var q = new ProbeNode { V = qv };
+            var p = new ProbeNode { A = Enumerable.Range(0, 16).ToArray(), B = q };
+            q.L = [p];
+            return new ProbeNode { A = new object[] { p }, B = q };
+        }
+
+        var subject = Build(1);
+        var msg = Message(() => subject.Should().BeEquivalentTo(Build(2), o => o.IgnoringCyclicReferences()));
+        Assert.EndsWith("was not found.\n  B.V was 1, expected 2.", msg);
+        Assert.DoesNotContain("B.L[0]", msg);
+    }
+
     // The same nest sits under a member, where it is walked to list its differences, and in a list, where it is probed.
     // 5 levels read the leaf 1,062,866 times before, 218 now.
     [Fact]
