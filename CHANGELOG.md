@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1 (2026-12-10)
+## 0.5.1
 
 One security fix. Vouch.Time has no changes since 0.5.0.
 
