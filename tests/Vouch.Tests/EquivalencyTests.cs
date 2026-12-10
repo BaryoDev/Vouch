@@ -2230,6 +2230,22 @@ public class EquivalencyTests
         Assert.DoesNotContain("B.L[0]", msg);
     }
 
+    // p against q is probed at depth 2 and fails: { Deep = d2 } takes the first item, so { Key = 1 } finds no match.
+    // At depth 3 the depth limit stops the first item, { Deep = d2 } takes the second through the same d2, and the
+    // two lists match. The difference found at depth 2 was reused at depth 3, so item [1] was reported missing.
+    [Fact]
+    public void Pair_found_different_at_one_depth_can_match_at_another()
+    {
+        var d1 = Enumerable.Repeat<object>(1, 16).ToArray();
+        var d2 = Enumerable.Repeat<object>(1, 16).ToArray();
+        object[] p = [new { Deep = d1, Key = 1 }, new { Deep = d2, Key = 2 }];
+        object[] q = [new { Deep = d2 }, new { Key = 1 }];
+        object[] subject = [new { A = p, B = new object[] { p } }, new { A = q }];
+        object[] expected = [new { A = q }, new { B = new object[] { q } }];
+
+        subject.Should().BeEquivalentTo(expected, o => o.WithMaxDepth(4));
+    }
+
     // The same nest sits under a member, where it is walked to list its differences, and in a list, where it is probed.
     // 5 levels read the leaf 1,062,866 times before, 218 now.
     [Fact]

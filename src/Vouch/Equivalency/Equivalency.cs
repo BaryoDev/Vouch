@@ -212,10 +212,8 @@ internal sealed class Comparison
     }
 
     // A pair already walked to the end. Failures 0: equal at Depth or less. Failures above 0: that many differences
-    // at Depth. Failures below 0: a stop-on-first walk found a difference at depth -Failures, so the pair also
-    // differs anywhere deeper (the same difference, or the depth limit before it), and Depth is the depth it is
-    // known equal at, 0 for none. With ignored cycles, -Failures is instead the frame the pair was found different
-    // under (see _frame).
+    // at Depth. Failures below 0: a stop-on-first walk found the pair different under frame -Failures (see _frame),
+    // and Depth is the depth it is known equal at, 0 for none.
     private readonly record struct Settled(int Depth, int Failures);
 
     // Created with the first of them. Most comparisons need none, so they cost one field, not three.
@@ -237,9 +235,10 @@ internal sealed class Comparison
     private int _ignoredCycles;
     private int _work;
 
-    // Each pair entered gets a new frame number, so one number stands for one exact stack of pairs. With ignored
-    // cycles a pair's result depends on which pairs are on the stack above it, so a difference is reused only under
-    // the frame it was found in.
+    // Each pair entered gets a new frame number, so one number stands for one exact stack of pairs and one depth.
+    // A difference found by a probe is reused only under the frame it was found in: the any-order matcher does not
+    // rematch, so under another depth limit or other pairs above it (a cycle, or one that is ignored) a pair that
+    // failed can match.
     private int _frame;
     private int _frames;
 
@@ -529,8 +528,7 @@ internal sealed class Comparison
                     }
 
                     // Stop-on-first is always quiet, so the difference is only counted.
-                    if (known.Failures < 0 && _stopOnFirst
-                        && (Options.IgnoreCycles ? -known.Failures == _frame : pathCount >= -known.Failures))
+                    if (known.Failures < 0 && _stopOnFirst && -known.Failures == _frame)
                     {
                         Total++;
                         return;
@@ -594,11 +592,11 @@ internal sealed class Comparison
                     {
                         Settle(key, pathCount, Total - before);
                     }
-                    else if (_work - workBefore >= Equivalency.MemoMinWork && (!Options.IgnoreCycles || frame != 0))
+                    else if (_work - workBefore >= Equivalency.MemoMinWork && frame != 0)
                     {
                         // A probe that failed is asked again for every unused item of every level above it.
                         // Without this entry each level multiplies the work of the one below.
-                        SettleDifferent(key, Options.IgnoreCycles ? frame : pathCount);
+                        SettleDifferent(key, frame);
                     }
                 }
                 else if (_work - workBefore >= Equivalency.MemoMinWork || _work >= Equivalency.MemoAllWork)
@@ -678,20 +676,13 @@ internal sealed class Comparison
         settled[key] = new Settled(depth, failures);
     }
 
-    // Records that a stop-on-first walk found the pair different at this depth, or with ignored cycles under this
-    // frame. What is known about the depths it is equal at stays. A difference count from a walk that does not stop
-    // gives way: it is counted again if needed.
-    private void SettleDifferent(PairKey key, int depthOrFrame)
+    // Records that a stop-on-first walk found the pair different under this frame. What is known about the depths
+    // it is equal at stays. A difference count from a walk that does not stop gives way: it is counted again if needed.
+    private void SettleDifferent(PairKey key, int frame)
     {
         var settled = (_caches ??= new Caches()).Settled ??= new Dictionary<PairKey, Settled>();
-        if (!settled.TryGetValue(key, out var old) || old.Failures > 0)
-        {
-            settled[key] = new Settled(0, -depthOrFrame);
-        }
-        else if (old.Failures == 0 || Options.IgnoreCycles || depthOrFrame < -old.Failures)
-        {
-            settled[key] = new Settled(old.Depth, -depthOrFrame);
-        }
+        var known = settled.TryGetValue(key, out var old) && old.Failures <= 0 ? old.Depth : 0;
+        settled[key] = new Settled(known, -frame);
     }
 
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
