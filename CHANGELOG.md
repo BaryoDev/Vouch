@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- A `DateTime`, `DateTimeOffset`, `DateOnly` or `TimeOnly` inside a `Tuple`, `ValueTuple` or `DictionaryEntry` prints as it does on its own, in round-trip form: `(1, 2026-01-01T10:00:01.0050000)` where it printed `(1, 01/01/2026 10:00:01)`. Before, two items that differed only in a fraction of a second, or two `TimeOnly` items that differed only in seconds, printed the same text on both sides of a failure message. A test that pins a message with a date inside a tuple needs an update.
+
 ## 0.5.1
 
 One security fix. Vouch.Time has no changes since 0.5.0.
