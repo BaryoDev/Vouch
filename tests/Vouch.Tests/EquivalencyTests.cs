@@ -2312,4 +2312,163 @@ public class EquivalencyTests
         var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
         Assert.Equal("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...]]]] was not found.", msg);
     }
+
+    public class HiddenBase
+    {
+        public object? Id { get; set; }
+        public int Code;
+    }
+
+    public class HiddenDerived : HiddenBase
+    {
+        public new int Id { get; set; }
+        public new string Code = "";
+    }
+
+    private static HiddenDerived Hiding(int id, object baseId, string code = "c", int baseCode = 5)
+    {
+        var derived = new HiddenDerived { Id = id, Code = code };
+        HiddenBase hidden = derived;
+        hidden.Id = baseId;
+        hidden.Code = baseCode;
+        return derived;
+    }
+
+    // Reflection lists HiddenBase.Id and HiddenBase.Code as well. Both names were looked up on the subject and gave
+    // the derived member, so the derived value was compared with the hidden one: Id was 1, expected "a".
+    [Fact]
+    public void Member_hidden_with_new_is_not_compared_against_the_member_that_hides_it() =>
+        Hiding(1, "a").Should().BeEquivalentTo(Hiding(1, "a"));
+
+    [Fact]
+    public void Member_that_hides_another_is_compared_once()
+    {
+        var subject = Hiding(1, "a");
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected HiddenDerived, but:\n  Id was 1, expected 2.\n  Code was \"c\", expected \"d\".",
+            Message(() => subject.Should().BeEquivalentTo(Hiding(2, "a", "d"))));
+    }
+
+    [Fact]
+    public void Hidden_base_member_is_left_out_of_the_comparison_and_of_the_message()
+    {
+        Hiding(1, "a", "c", 5).Should().BeEquivalentTo(Hiding(1, "b", "c", 6));
+        Assert.Equal("HiddenDerived { Id = 1, Code = \"c\" }", Formatter.Format(Hiding(1, "a")));
+    }
+
+    // Array.CopyTo into an object[] throws RankException for more than one dimension, and BitArray.CopyTo throws
+    // ArgumentException. Both were reported as "M threw RankException", which blamed the value under test.
+    [Fact]
+    public void Equal_arrays_with_two_dimensions_are_equivalent()
+    {
+        new { M = new int[,] { { 1, 2 }, { 3, 4 } } }.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 4 } } });
+        object top = new int[,] { { 1, 2 }, { 3, 4 } };
+        top.Should().BeEquivalentTo(new int[,] { { 1, 2 }, { 3, 4 } });
+    }
+
+    [Fact]
+    public void Arrays_with_two_dimensions_that_differ_name_the_item()
+    {
+        var subject = new { M = new int[,] { { 1, 2 }, { 3, 4 } } };
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  M[3] was 4, expected 5.",
+            Message(() => subject.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 5 } } }, o => o.WithStrictOrdering())));
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  M[3] expected 5 was not found.",
+            Message(() => subject.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 5 } } })));
+    }
+
+    [Fact]
+    public void Arrays_with_the_same_items_and_other_dimensions_are_not_equivalent()
+    {
+        var subject = new { M = new int[,] { { 1, 2 }, { 3, 4 } } };
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  M is an array of 2 by 2, expected an array of 1 by 4.",
+            Message(() => subject.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2, 3, 4 } } })));
+        var flat = new { M = new[] { 1, 2, 3, 4 } };
+        Assert.Equal(
+            "Expected flat to be equivalent to the expected anonymous type, but:\n  M is an array of 4, expected an array of 2 by 2.",
+            Message(() => flat.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 4 } } })));
+        var list = new { M = new List<int> { 1, 2, 3, 4 } };
+        Assert.Equal(
+            "Expected list to be equivalent to the expected anonymous type, but:\n  M is not an array, expected an array of 2 by 2.",
+            Message(() => list.Should().BeEquivalentTo(new { M = new int[,] { { 1, 2 }, { 3, 4 } } })));
+    }
+
+    [Fact]
+    public void BitArray_values_are_compared_item_by_item()
+    {
+        var subject = new { Bits = new BitArray(new[] { true, false }) };
+        subject.Should().BeEquivalentTo(new { Bits = new BitArray(new[] { true, false }) });
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected anonymous type, but:\n  Bits[1] was false, expected true.",
+            Message(() => subject.Should().BeEquivalentTo(new { Bits = new BitArray(new[] { true, true }) }, o => o.WithStrictOrdering())));
+    }
+
+    private static Dictionary<string, int> IgnoreCaseKeys(params string[] keys)
+    {
+        var dictionary = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in keys)
+        {
+            dictionary[key] = 1;
+        }
+
+        return dictionary;
+    }
+
+    // The subject answers "a" and "A" with one entry, so both expected keys are found and the counts agree, 2 and 2.
+    [Fact]
+    public void Dictionary_key_that_no_expected_key_asked_for_is_reported_when_the_subject_folds_two_expected_keys()
+    {
+        var expected = new Dictionary<string, int> { ["a"] = 1, ["A"] = 1 };
+        var subject = IgnoreCaseKeys("a", "b");
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected Dictionary<String, Int32>, but:\n  has unexpected key \"b\".",
+            Message(() => subject.Should().BeEquivalentTo(expected)));
+        var nested = new { D = subject };
+        Assert.Equal(
+            "Expected nested to be equivalent to the expected anonymous type, but:\n  D has unexpected key \"b\".",
+            Message(() => nested.Should().BeEquivalentTo(new { D = expected })));
+        var sorted = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a"] = 1, ["b"] = 1 };
+        Assert.Throws<VouchException>(() => sorted.Should().BeEquivalentTo(expected));
+        var immutable = System.Collections.Immutable.ImmutableDictionary.CreateRange(StringComparer.OrdinalIgnoreCase, subject);
+        Assert.Throws<VouchException>(() => immutable.Should().BeEquivalentTo(expected));
+    }
+
+    // One expected key for each subject key, in another case. The subject's comparer is read, so this stays equivalent.
+    [Fact]
+    public void Dictionary_keys_in_another_case_are_still_found_through_the_subject_comparer()
+    {
+        var expected = new Dictionary<string, int> { ["A"] = 1, ["B"] = 1 };
+        IgnoreCaseKeys("a", "b").Should().BeEquivalentTo(expected);
+        new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a"] = 1, ["b"] = 1 }.Should().BeEquivalentTo(expected);
+        System.Collections.Immutable.ImmutableDictionary.CreateRange(StringComparer.OrdinalIgnoreCase, IgnoreCaseKeys("a", "b")).Should().BeEquivalentTo(expected);
+    }
+
+    // A ReadOnlyDictionary hides the comparer of the dictionary it wraps, so a key that the expectation does not
+    // hold as written is reported.
+    [Fact]
+    public void Dictionary_that_hides_its_comparer_needs_the_keys_as_written()
+    {
+        var subject = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(IgnoreCaseKeys("a", "b"));
+        subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["a"] = 1, ["b"] = 1 });
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected Dictionary<String, Int32>, but:\n  has unexpected key \"b\".",
+            Message(() => subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["a"] = 1, ["B"] = 1 })));
+    }
+
+    // A key comparer that only implements IEqualityComparer<string> cannot be asked about object keys. The check is skipped, as it was before.
+    [Fact]
+    public void Dictionary_with_a_generic_only_key_comparer_still_finds_keys_in_another_case()
+    {
+        var subject = new Dictionary<string, int>(new GenericIgnoreCase()) { ["k1"] = 1 };
+        subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["K1"] = 1 });
+    }
+
+    private sealed class GenericIgnoreCase : IEqualityComparer<string>
+    {
+        public bool Equals(string? x, string? y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode(string obj) => StringComparer.OrdinalIgnoreCase.GetHashCode(obj);
+    }
 }

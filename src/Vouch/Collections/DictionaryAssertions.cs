@@ -391,6 +391,10 @@ public sealed class DictionaryAssertions<TKey, TValue>
         _ => EqualityComparer<TKey>.Default,
     };
 
+    // The subject types whose comparer KeyComparer and NewKeySet can read.
+    private bool ComparerIsKnown => Source is Dictionary<TKey, TValue> or ConcurrentDictionary<TKey, TValue> or ImmutableDictionary<TKey, TValue>
+        or SortedDictionary<TKey, TValue> or SortedList<TKey, TValue> or ImmutableSortedDictionary<TKey, TValue>;
+
     // A set that treats keys the way the subject's own lookup does.
     private ISet<TKey> NewKeySet() => Source switch
     {
@@ -591,19 +595,25 @@ public sealed class DictionaryAssertions<TKey, TValue>
         }
 
         var expectedCount = seen is null ? distinct : seen.Count;
-        if (subjectCount == expectedCount)
+
+        // Equal counts settle it when the key set was built with the subject's comparer. A subject whose comparer
+        // cannot be read (a ReadOnlyDictionary around an ignore-case dictionary) may have answered two expected keys
+        // with one entry, and then one of its own keys is not among the expected ones.
+        var unsure = subjectCount == expectedCount && count == 0 && declared is not null && !ComparerIsKnown;
+        if (subjectCount == expectedCount && !unsure)
         {
             return count;
         }
 
-        if (firstOnly)
+        if (firstOnly && !unsure)
         {
             return count + 1;
         }
 
-        if (seen is null)
+        ICollection<TKey>? known = unsure ? declared : seen;
+        if (known is null)
         {
-            seen = NewKeySet();
+            known = seen = NewKeySet();
             foreach (var pair in expected)
             {
                 seen.Add(pair.Key);
@@ -613,10 +623,15 @@ public sealed class DictionaryAssertions<TKey, TValue>
         var listed = 0;
         foreach (var pair in IsLookup ? Source! : Items)
         {
-            if (!seen.Contains(pair.Key))
+            if (!known.Contains(pair.Key))
             {
                 listed++;
                 count++;
+                if (firstOnly)
+                {
+                    return count;
+                }
+
                 lines ??= [];
                 if (lines.Count < Formatter.MaxItems)
                 {
@@ -625,7 +640,7 @@ public sealed class DictionaryAssertions<TKey, TValue>
             }
         }
 
-        if (listed == 0 && count == 0)
+        if (listed == 0 && count == 0 && !unsure)
         {
             count++;
             (lines ??= []).Add($"it has {subjectCount} entries, but the expected pairs have {expectedCount} distinct keys");
