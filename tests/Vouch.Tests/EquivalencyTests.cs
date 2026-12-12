@@ -2262,4 +2262,19 @@ public class EquivalencyTests
             "Expected subject to be equivalent to the expected Dictionary<String, Int32>, but:\n  has unexpected key \"b\".",
             Message(() => subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["a"] = 1, ["B"] = 1 })));
     }
+
+    // A key comparer that only implements IEqualityComparer<string> cannot be asked about object keys. The check is skipped, as it was before.
+    [Fact]
+    public void Dictionary_with_a_generic_only_key_comparer_still_finds_keys_in_another_case()
+    {
+        var subject = new Dictionary<string, int>(new GenericIgnoreCase()) { ["k1"] = 1 };
+        subject.Should().BeEquivalentTo(new Dictionary<string, int> { ["K1"] = 1 });
+    }
+
+    private sealed class GenericIgnoreCase : IEqualityComparer<string>
+    {
+        public bool Equals(string? x, string? y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode(string obj) => StringComparer.OrdinalIgnoreCase.GetHashCode(obj);
+    }
 }

@@ -820,9 +820,15 @@ internal sealed class Comparison
 
     // Every expected key was found and the counts agree. A subject that treats two expected keys as one (an
     // ignore-case dictionary asked for "a" and "A") still has a key of its own that no expected key asked for.
-    // With the subject's comparer the answer is exact. Without it, a key the expectation does not hold is reported.
+    // With the subject's comparer the answer is exact. Without one, a key the expectation does not hold is reported.
+    // A comparer that only implements the generic interfaces cannot be asked, so the check is skipped.
     private void ReportKeysNeverAskedFor(DictionaryView actual, DictionaryView expected, object? rules)
     {
+        if (rules is not null and not IEqualityComparer and not IComparer)
+        {
+            return;
+        }
+
         ISet<object>? asked = null;
         foreach (var entry in actual.Entries())
         {
