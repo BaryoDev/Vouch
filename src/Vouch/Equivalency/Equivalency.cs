@@ -211,7 +211,9 @@ internal sealed class Comparison
             HashCode.Combine(RuntimeHelpers.GetHashCode(_subject), RuntimeHelpers.GetHashCode(_expectation), RuntimeHelpers.GetHashCode(_options));
     }
 
-    // A pair already walked to the end: no differences (Failures 0) or a known difference count.
+    // A pair already walked to the end. Failures 0: equal at Depth or less. Failures above 0: that many differences
+    // at Depth. Failures below 0: a stop-on-first walk found the pair different under frame -Failures (see _frame),
+    // and Depth is the depth it is known equal at, 0 for none.
     private readonly record struct Settled(int Depth, int Failures);
 
     // Created with the first of them. Most comparisons need none, so they cost one field, not three.
@@ -232,6 +234,13 @@ internal sealed class Comparison
     private readonly List<object> _pairs = new();
     private int _ignoredCycles;
     private int _work;
+
+    // Each pair entered gets a new frame number, so one number stands for one exact stack of pairs and one depth.
+    // A difference found by a probe is reused only under the frame it was found in: the any-order matcher does not
+    // rematch, so under another depth limit or other pairs above it (a cycle, or one that is ignored) a pair that
+    // failed can match.
+    private int _frame;
+    private int _frames;
 
     // One equal pair that was too small for the dictionary, the depth it was proven at, and an age that counts
     // the other small pairs finished since. The age runs on through the short stays and then round the long one.
@@ -386,6 +395,7 @@ internal sealed class Comparison
         var stop = _stopOnFirst;
         var pathCount = _path.Count;
         var pairCount = _pairs.Count;
+        var cycles = _ignoredCycles;
         _quiet = true;
         _stopOnFirst = true;
         Total = 0;
@@ -396,6 +406,13 @@ internal sealed class Comparison
         Total = total;
         _quiet = quiet;
         _stopOnFirst = stop;
+        if (!stop && !Options.IgnoreCycles)
+        {
+            // A cycle that failed the probe was counted so that no pair inside it was settled as different.
+            // Outside the probe it means nothing, and the walk that does not stop settles as it did before.
+            _ignoredCycles = cycles;
+        }
+
         return equivalent;
     }
 
@@ -481,7 +498,10 @@ internal sealed class Comparison
                     {
                         Add(Kind.Cycle, null, null);
                     }
-                    else
+
+                    // Counted when it is ignored, and when it fails a stop-on-first walk: either way what the pairs
+                    // above it come to depends on where they were reached from, so they are not settled.
+                    if (Options.IgnoreCycles || _stopOnFirst)
                     {
                         _ignoredCycles++;
                     }
@@ -502,8 +522,15 @@ internal sealed class Comparison
                 var settled = _caches?.Settled;
                 if (settled is not null && settled.TryGetValue(key, out var known))
                 {
-                    if (known.Failures == 0 && pathCount <= known.Depth)
+                    if (known.Failures <= 0 && pathCount <= known.Depth)
                     {
+                        return;
+                    }
+
+                    // Stop-on-first is always quiet, so the difference is only counted.
+                    if (known.Failures < 0 && _stopOnFirst && -known.Failures == _frame)
+                    {
+                        Total++;
                         return;
                     }
 
@@ -534,17 +561,26 @@ internal sealed class Comparison
             var workBefore = _work++;
             _pairs.Add(subject);
             _pairs.Add(expectation);
-            switch (shape.Kind)
+            var frame = _frame;
+            _frame = _frames == int.MaxValue ? 0 : ++_frames;
+            try
             {
-                case TypeKind.Dictionary:
-                    CompareDictionaries(subject, expectation);
-                    break;
-                case TypeKind.Sequence:
-                    CompareSequences(subject, expectation);
-                    break;
-                default:
-                    CompareMembers(subject, expectation, shape);
-                    break;
+                switch (shape.Kind)
+                {
+                    case TypeKind.Dictionary:
+                        CompareDictionaries(subject, expectation);
+                        break;
+                    case TypeKind.Sequence:
+                        CompareSequences(subject, expectation);
+                        break;
+                    default:
+                        CompareMembers(subject, expectation, shape);
+                        break;
+                }
+            }
+            finally
+            {
+                _frame = frame;
             }
 
             // A subtree that hit an ignored cycle depends on the pairs above it, so it is not settled.
@@ -555,6 +591,12 @@ internal sealed class Comparison
                     if (!_stopOnFirst)
                     {
                         Settle(key, pathCount, Total - before);
+                    }
+                    else if (_work - workBefore >= Equivalency.MemoMinWork && frame != 0)
+                    {
+                        // A probe that failed is asked again for every unused item of every level above it.
+                        // Without this entry each level multiplies the work of the one below.
+                        SettleDifferent(key, frame);
                     }
                 }
                 else if (_work - workBefore >= Equivalency.MemoMinWork || _work >= Equivalency.MemoAllWork)
@@ -612,17 +654,35 @@ internal sealed class Comparison
     private void Settle(PairKey key, int depth, int failures)
     {
         var settled = (_caches ??= new Caches()).Settled ??= new Dictionary<PairKey, Settled>();
-        if (settled.TryGetValue(key, out var old) && old.Failures == 0)
+        if (settled.TryGetValue(key, out var old) && old.Failures <= 0)
         {
-            if (failures == 0 && depth > old.Depth)
+            if (failures == 0)
             {
-                settled[key] = new Settled(depth, 0);
+                if (depth > old.Depth)
+                {
+                    settled[key] = new Settled(depth, old.Failures);
+                }
+
+                return;
             }
 
-            return;
+            // A pair known equal at some depth keeps that over a difference count.
+            if (old.Failures == 0 || old.Depth > 0)
+            {
+                return;
+            }
         }
 
         settled[key] = new Settled(depth, failures);
+    }
+
+    // Records that a stop-on-first walk found the pair different under this frame. What is known about the depths
+    // it is equal at stays. A difference count from a walk that does not stop gives way: it is counted again if needed.
+    private void SettleDifferent(PairKey key, int frame)
+    {
+        var settled = (_caches ??= new Caches()).Settled ??= new Dictionary<PairKey, Settled>();
+        var known = settled.TryGetValue(key, out var old) && old.Failures <= 0 ? old.Depth : 0;
+        settled[key] = new Settled(known, -frame);
     }
 
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
