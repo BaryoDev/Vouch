@@ -2312,4 +2312,24 @@ public class EquivalencyTests
         var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
         Assert.Equal("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...]]]] was not found.", msg);
     }
+
+    // The engine asks whether a type overrides Equals(object). A generic Equals<T>(object) beside the override made
+    // that lookup throw AmbiguousMatchException out of BeEquivalentTo. The same went for a record struct with a
+    // generic PrintMembers<T>(StringBuilder).
+    [Fact]
+    public void Type_with_a_generic_Equals_beside_its_override_is_compared_with_the_override()
+    {
+        new FormatterTests.EqualsAndGenericEquals { V = 1 }.Should().BeEquivalentTo(new FormatterTests.EqualsAndGenericEquals { V = 1 });
+        var subject = new FormatterTests.EqualsAndGenericEquals { V = 1 };
+        Assert.Equal(
+            "Expected subject to be equivalent to the expected EqualsAndGenericEquals, but:\n  was EqualsAndGenericEquals { V = 1 }, expected EqualsAndGenericEquals { V = 2 }.",
+            Message(() => subject.Should().BeEquivalentTo(new FormatterTests.EqualsAndGenericEquals { V = 2 })));
+    }
+
+    [Fact]
+    public void Record_struct_with_a_generic_PrintMembers_is_compared_by_members()
+    {
+        new FormatterTests.RecordStructWithGenericPrintMembers(1).Should().BeEquivalentTo(new FormatterTests.RecordStructWithGenericPrintMembers(1));
+        Assert.Throws<VouchException>(() => new FormatterTests.RecordStructWithGenericPrintMembers(1).Should().BeEquivalentTo(new FormatterTests.RecordStructWithGenericPrintMembers(2)));
+    }
 }

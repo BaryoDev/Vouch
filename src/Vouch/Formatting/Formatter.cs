@@ -745,7 +745,8 @@ internal static class Formatter
         Justification = "Looks up ToString(), which every type has, and only reads its declaring type.")]
     private static bool OverridesToString(Type type)
     {
-        var declaring = type.GetMethod(nameof(ToString), Type.EmptyTypes)?.DeclaringType;
+        // Zero generic parameters: a generic ToString<T>() next to the override would make the lookup ambiguous.
+        var declaring = type.GetMethod(nameof(ToString), 0, Type.EmptyTypes)?.DeclaringType;
         return declaring is not null && declaring != typeof(object) && declaring != typeof(ValueType);
     }
 
@@ -761,7 +762,7 @@ internal static class Formatter
         const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         return type.GetProperty("EqualityContract", all) is not null
             || type.GetMethod("<Clone>$", all) is not null
-            || (type.IsValueType && type.GetMethod("PrintMembers", all, null, [typeof(StringBuilder)], null) is not null);
+            || (type.IsValueType && type.GetMethod("PrintMembers", 0, all, null, [typeof(StringBuilder)], null) is not null);
     }
 
     internal static string TypeName(Type type)
