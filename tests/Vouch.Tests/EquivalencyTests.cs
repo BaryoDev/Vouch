@@ -2119,6 +2119,200 @@ public class EquivalencyTests
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<int>());
     }
 
+    public sealed class CountedLeaf
+    {
+        private readonly ReadCount _reads;
+        private readonly int _value;
+
+        public CountedLeaf(int value, ReadCount reads)
+        {
+            _value = value;
+            _reads = reads;
+        }
+
+        public int Value { get { _reads.Reads++; return _value; } }
+    }
+
+    // Counts how often the engine copies the items out, like CountedItems, for items that are collections themselves.
+    public sealed class CountedList : ICollection
+    {
+        private readonly object[] _items;
+        private readonly ReadCount _copies;
+
+        public CountedList(object[] items, ReadCount copies)
+        {
+            _items = items;
+            _copies = copies;
+        }
+
+        public int Count => _items.Length;
+        public bool IsSynchronized => false;
+        public object SyncRoot => this;
+
+        public void CopyTo(Array array, int index)
+        {
+            _copies.Reads++;
+            _items.CopyTo(array, index);
+        }
+
+        public IEnumerator GetEnumerator() => _items.GetEnumerator();
+    }
+
+    public sealed class ListAndMember
+    {
+        public object[]? Items { get; set; }
+        public object? Child { get; set; }
+    }
+
+    // Each level is an array that holds the level below 8 times.
+    private static object SharedNest(object leaf, int levels)
+    {
+        var current = leaf;
+        for (var i = 0; i < levels; i++)
+        {
+            var next = new object[8];
+            Array.Fill(next, current);
+            current = next;
+        }
+
+        return current;
+    }
+
+    // Each expected item is tried in place and then against all 8 items, 9 probes of the same pair for a level.
+    // A probe that failed was not remembered, so 5 levels read the leaf 944,784 times. Now it is 18.
+    [Fact]
+    public void Shared_nested_collections_that_differ_are_walked_once_for_each_level()
+    {
+        var reads = new ReadCount();
+        var left = SharedNest(new CountedLeaf(1, reads), 5);
+        var right = SharedNest(new CountedLeaf(2, reads), 5);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
+        Assert.StartsWith("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...], ", msg);
+        Assert.InRange(reads.Reads, 2, 30);
+    }
+
+    [Fact]
+    public void Shared_nested_collections_that_differ_are_walked_once_for_each_level_with_cycles_ignored()
+    {
+        var reads = new ReadCount();
+        var left = SharedNest(new CountedLeaf(1, reads), 5);
+        var right = SharedNest(new CountedLeaf(2, reads), 5);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right, o => o.IgnoringCyclicReferences())));
+        Assert.StartsWith("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...], ", msg);
+        Assert.InRange(reads.Reads, 2, 30);
+    }
+
+    public sealed class ProbeNode
+    {
+        public int V { get; set; }
+        public object? A { get; set; }
+        public object? B { get; set; }
+        public object?[]? L { get; set; }
+    }
+
+    // root.A = [p] probes p first: p.B is q, q.V differs, so p fails. root.B = q then lists q, and q.L = [p] probes
+    // p again with q above it. That reference back to q is ignored, so p matches there. The difference found the
+    // first time does not hold under another stack, and was reported as "B.L[0] ... was not found".
+    [Fact]
+    public void Pair_found_different_is_not_reused_under_another_stack_when_cycles_are_ignored()
+    {
+        static ProbeNode Build(int qv)
+        {
+            var q = new ProbeNode { V = qv };
+            var p = new ProbeNode { A = Enumerable.Range(0, 16).ToArray(), B = q };
+            q.L = [p];
+            return new ProbeNode { A = new object[] { p }, B = q };
+        }
+
+        var subject = Build(1);
+        var msg = Message(() => subject.Should().BeEquivalentTo(Build(2), o => o.IgnoringCyclicReferences()));
+        Assert.EndsWith("was not found.\n  B.V was 1, expected 2.", msg);
+        Assert.DoesNotContain("B.L[0]", msg);
+    }
+
+    // p against q is probed at depth 2 and fails: { Deep = d2 } takes the first item, so { Key = 1 } finds no match.
+    // At depth 3 the depth limit stops the first item, { Deep = d2 } takes the second through the same d2, and the
+    // two lists match. The difference found at depth 2 was reused at depth 3, so item [1] was reported missing.
+    [Fact]
+    public void Pair_found_different_at_one_depth_can_match_at_another()
+    {
+        var d1 = Enumerable.Repeat<object>(1, 16).ToArray();
+        var d2 = Enumerable.Repeat<object>(1, 16).ToArray();
+        object[] p = [new { Deep = d1, Key = 1 }, new { Deep = d2, Key = 2 }];
+        object[] q = [new { Deep = d2 }, new { Key = 1 }];
+        object[] subject = [new { A = p, B = new object[] { p } }, new { A = q }];
+        object[] expected = [new { A = q }, new { B = new object[] { q } }];
+
+        subject.Should().BeEquivalentTo(expected, o => o.WithMaxDepth(4));
+    }
+
+    // The same nest sits under a member, where it is walked to list its differences, and in a list, where it is probed.
+    // 5 levels read the leaf 1,062,866 times before, 218 now.
+    [Fact]
+    public void Shared_nest_held_by_a_member_and_a_list_is_not_walked_again_for_every_item()
+    {
+        var reads = new ReadCount();
+        object Build(int leaf)
+        {
+            object current = new CountedLeaf(leaf, reads);
+            for (var i = 0; i < 5; i++)
+            {
+                var items = new object[8];
+                Array.Fill(items, current);
+                current = new ListAndMember { Items = items, Child = current };
+            }
+
+            return current;
+        }
+
+        var left = Build(1);
+        var right = Build(2);
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
+        Assert.StartsWith("Expected left to be equivalent to the expected ListAndMember, but:\n  Items[0] expected ListAndMember { Items = [", msg);
+        Assert.EndsWith("\n  ... and 31 more differences", msg);
+        Assert.InRange(reads.Reads, 2, 400);
+    }
+
+    // The nest is equal where it fits and is cut by the depth limit two levels further down. The pairs already known
+    // equal are also recorded as different from that depth on. 5 levels copied the lists 118,106 times before, 36 now.
+    [Fact]
+    public void Shared_nested_collections_cut_by_the_depth_limit_are_walked_once_for_each_level()
+    {
+        var copies = new ReadCount();
+        object Build()
+        {
+            object nest = new[] { 1 };
+            for (var i = 0; i < 5; i++)
+            {
+                var items = new object[8];
+                Array.Fill(items, nest);
+                nest = new CountedList(items, copies);
+            }
+
+            return new object[] { nest, new object[] { new object[] { nest } } };
+        }
+
+        var left = Build();
+        var right = Build();
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right, o => o.WithMaxDepth(7))));
+        Assert.Equal("Expected left to be equivalent to the expected Object[], but:\n  [1] expected [[[[...], [...], [...], [...], [...], [...], [...], [...]]]] was not found.", msg);
+        Assert.InRange(copies.Reads, 2, 60);
+    }
+
+    // The deep copy is probed first and fails on the depth limit. That must not stop the same pair from matching
+    // at the top, where it fits.
+    [Fact]
+    public void Pair_that_differs_only_past_the_depth_limit_still_matches_where_it_fits()
+    {
+        static object Deep(object nest) => new object[] { new object[] { new object[] { new object[] { nest } } } };
+        var nest = SharedNest(new[] { 1 }, 7);
+        var other = SharedNest(new[] { 1 }, 7);
+        var left = new object[] { nest, Deep(nest) };
+        var right = new object[] { Deep(other), other };
+        var msg = Bounded(() => Message(() => left.Should().BeEquivalentTo(right)));
+        Assert.Equal("Expected left to be equivalent to the expected Object[], but:\n  [0] expected [[[[...]]]] was not found.", msg);
+    }
+
     // The engine asks whether a type overrides Equals(object). A generic Equals<T>(object) beside the override made
     // that lookup throw AmbiguousMatchException out of BeEquivalentTo. The same went for a record struct with a
     // generic PrintMembers<T>(StringBuilder).

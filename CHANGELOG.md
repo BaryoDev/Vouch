@@ -6,6 +6,14 @@
 
 - A type that has a generic method beside the one Vouch looks up no longer breaks the lookup. `BeEquivalentTo` on a class with an `Equals(object)` override and a generic `Equals<T>(object)`, or on a record struct with a generic `PrintMembers<T>(StringBuilder)`, threw `AmbiguousMatchException` instead of giving a verdict. A failure message printed such a value, and a class with a `ToString()` override and a generic `ToString<T>()`, as `<threw AmbiguousMatchException>`. They are now compared and printed like any other type. A class whose only `ToString` is generic prints its members, `Row { V = 1 }`, where it printed its type name.
 
+## 0.5.1
+
+One security fix. Vouch.Time has no changes since 0.5.0.
+
+### Security
+
+- `BeEquivalentTo` no longer takes exponential time on nested collections that share items and differ. Each expected item is tried against every unused item of the subject, and a pair found different in such a trial was not remembered, so every level of nesting multiplied the work by about 9. An array that holds the same array 8 times took 8.7 seconds to fail at 7 levels and did not finish in 4 minutes at 9. A pair found different is now remembered for the parent pair it was found under, and both fail in under 30 ms. It is not reused under another parent: a different depth limit or other pairs above it can make the same pair match there. In a fuzz run of 2,000,000 comparisons the result and the differences the message lists did not change. The total in "... and N more differences" differed in 2, as it already does with the memo 0.5.0 added. In a second run of 600,000 comparisons with depth limits and lists matched in any order, 4 that pass on 0.5.0 fail now; those 4 also fail with every memo turned off. Not covered: the same shape when the shared item holds a cyclic reference, with or without `IgnoringCyclicReferences`.
+
 ## 0.5.0
 
 The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.
