@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `NotBeEquivalentTo` and `NotContainEquivalentOf` on a collection no longer pass when the comparison was cut short by a cyclic reference, the depth limit, the item cap or a member that threw and nothing else differs. Before, each of those counted as a difference, so two identical cyclic graphs were "not equivalent" and the assertion passed. Now a cut is not a difference and the walk goes on past it. The assertion passes when a difference is found anywhere, whether it comes before or after the cut. It fails when nothing but cuts was found, and says what stopped it. On a graph that both shares and cycles, a difference that can only be reached through a part already cut may not be found, so the assertion fails as unfinished rather than pass: `Expected xs not to be equivalent to [...], but the two could not be compared to the end: [0].Child.Parent is a cyclic reference.` `NotBeEquivalentTo(expected, o => o.IgnoringCyclicReferences())` walks a cyclic graph to the end.
+- `BeEquivalentTo` no longer passes when it counts more than `int.MaxValue` differences. An object with nine members that hold the same child, ten levels deep, counts one differing leaf 3,486,784,401 times. The count stopped at `int.MaxValue`, the next difference wrapped it below zero, and that read as no difference. The count now stays at `int.MaxValue`.
+
 ## 0.5.1
 
 One security fix. Vouch.Time has no changes since 0.5.0.

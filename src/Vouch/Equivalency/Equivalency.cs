@@ -44,6 +44,19 @@ internal static class Equivalency
         return run.Total == 0;
     }
 
+    // For a negative assertion. A cut (a cyclic reference, the depth limit, the item cap, something that threw, an item
+    // whose match could not be told) is not a difference, and the walk goes on past it. True means the two are
+    // equivalent. False with a text in unfinished means no difference was found and something could not be compared
+    // to the end. False with no text is a difference.
+    [RequiresUnreferencedCode(TrimMessages.Equivalency)]
+    public static bool AreEquivalent(object? subject, object? expectation, EquivalencyOptions options, out string? unfinished)
+    {
+        var run = new Comparison(options, collect: false, 0, stopOnFirst: true, noteUnfinished: true);
+        run.CompareValues(subject, expectation);
+        unfinished = run.Total == 0 ? run.Cut : null;
+        return run.Total == 0 && unfinished is null;
+    }
+
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     public static void Require<TSubject, TExpectation>(TSubject subject, TExpectation expectation, Type expectedType, EquivalencyOptions options, string name)
     {
@@ -181,6 +194,15 @@ internal sealed class Comparison
         NoneSelected,
     }
 
+    // What Add keeps: nothing, every difference up to the cap, or, for a negative assertion, no difference text but the
+    // first cut. A cut is counted apart from Total.
+    private enum Keep : byte
+    {
+        Nothing,
+        Differences,
+        Unfinished,
+    }
+
     private struct Step
     {
         public Segment Kind;
@@ -216,17 +238,27 @@ internal sealed class Comparison
     // and Depth is the depth it is known equal at, 0 for none.
     private readonly record struct Settled(int Depth, int Failures);
 
+    // For a negative assertion: a pair walked to the end except for something that could not be compared, and the first
+    // such cut inside it. Reaching it again counts that cut again, so it is never taken for equal and never walked twice.
+    private readonly record struct SettledCut(int Depth, string Cut);
+
     // Created with the first of them. Most comparisons need none, so they cost one field, not three.
     private sealed class Caches
     {
         public Dictionary<object, object?[]>? Arrays;
         public Dictionary<object, DictionaryView>? Views;
         public Dictionary<PairKey, Settled>? Settled;
+
+        // Only a negative assertion (Keep.Unfinished) has these, so the others pay nothing for them.
+        public Dictionary<PairKey, SettledCut>? SettledCuts;
+        public string? Cut;
+        public string? Inconclusive;
+        public int Cuts;
     }
 
     private static readonly List<Difference> NoDifferences = new();
 
-    private readonly bool _collect;
+    private readonly Keep _keep;
     private readonly int _maxListed;
     private List<Difference>? _differences;
     private Caches? _caches;
@@ -252,13 +284,17 @@ internal sealed class Comparison
     private bool _quiet;
     private bool _stopOnFirst;
 
-    public Comparison(EquivalencyOptions options, bool collect, int maxListed, bool stopOnFirst)
+    public Comparison(EquivalencyOptions options, bool collect, int maxListed, bool stopOnFirst, bool noteUnfinished = false)
     {
         Options = options;
-        _collect = collect;
+        _keep = collect ? Keep.Differences : noteUnfinished ? Keep.Unfinished : Keep.Nothing;
         _maxListed = maxListed;
         _stopOnFirst = stopOnFirst;
         _quiet = !collect;
+        if (_keep == Keep.Unfinished)
+        {
+            _caches = new Caches();
+        }
     }
 
     public List<Difference> Differences => _differences ?? NoDifferences;
@@ -315,6 +351,11 @@ internal sealed class Comparison
     public EquivalencyOptions Options { get; }
 
     public int Total { get; private set; }
+
+    // For a negative assertion: the first thing the walk could not compare to the end.
+    public string? Cut => _caches?.Cut;
+
+    private int Cuts => _keep == Keep.Unfinished ? _caches!.Cuts : 0;
 
     public bool Stop => _stopOnFirst && Total > 0;
 
@@ -391,6 +432,10 @@ internal sealed class Comparison
     public bool Probe(object? subject, object? expectation, int index)
     {
         var total = Total;
+        var state = _keep == Keep.Unfinished ? _caches : null;
+        var cuts = state?.Cuts ?? 0;
+        var cut = state?.Cut;
+        var inconclusive = state?.Inconclusive;
         var quiet = _quiet;
         var stop = _stopOnFirst;
         var pathCount = _path.Count;
@@ -399,10 +444,26 @@ internal sealed class Comparison
         _quiet = true;
         _stopOnFirst = true;
         Total = 0;
+        if (state is not null)
+        {
+            state.Cuts = 0;
+            state.Cut = null;
+            state.Inconclusive = null;
+        }
+
         Push(index);
         CompareValues(subject, expectation);
-        var equivalent = Total == 0;
+        var equivalent = Total == 0 && (state is null || state.Cuts == 0);
         Restore(pathCount, pairCount);
+        if (state is not null)
+        {
+            // A pair that was cut short and shows no difference is not known to differ. It is no match, and the item
+            // it was tried for cannot be reported as not found.
+            state.Inconclusive = inconclusive ?? (Total == 0 ? state.Cut : null);
+            state.Cuts = cuts;
+            state.Cut = cut;
+        }
+
         Total = total;
         _quiet = quiet;
         _stopOnFirst = stop;
@@ -416,8 +477,25 @@ internal sealed class Comparison
         return equivalent;
     }
 
+    // The matcher starts each expected item here, so one item's cut probes are not held against the next.
+    public void StartItem()
+    {
+        if (_keep == Keep.Unfinished)
+        {
+            _caches!.Inconclusive = null;
+        }
+    }
+
     public void ReportNotFound(int index, object? expected)
     {
+        if (_keep == Keep.Unfinished && _caches!.Inconclusive is { } unknown)
+        {
+            // Some pair it was tried against could not be compared to the end, so the item may have a match.
+            _caches.Inconclusive = null;
+            NoteCut(unknown);
+            return;
+        }
+
         Push(index);
         Add(Kind.NotFound, null, expected);
         _path.RemoveAt(_path.Count - 1);
@@ -500,8 +578,9 @@ internal sealed class Comparison
                     }
 
                     // Counted when it is ignored, and when it fails a stop-on-first walk: either way what the pairs
-                    // above it come to depends on where they were reached from, so they are not settled.
-                    if (Options.IgnoreCycles || _stopOnFirst)
+                    // above it come to depends on where they were reached from, so they are not settled. A negative
+                    // assertion counts the cycle as a cut, not a difference, and settles the pairs above it as cut.
+                    if (Options.IgnoreCycles || (_stopOnFirst && _keep != Keep.Unfinished))
                     {
                         _ignoredCycles++;
                     }
@@ -519,6 +598,15 @@ internal sealed class Comparison
             if (memoize)
             {
                 key = new PairKey(subject, expectation, Options);
+                if (_keep == Keep.Unfinished
+                    && _caches!.SettledCuts is { } settledCuts
+                    && settledCuts.TryGetValue(key, out var knownCut)
+                    && pathCount <= knownCut.Depth)
+                {
+                    NoteCut(knownCut.Cut);
+                    return;
+                }
+
                 var settled = _caches?.Settled;
                 if (settled is not null && settled.TryGetValue(key, out var known))
                 {
@@ -557,6 +645,7 @@ internal sealed class Comparison
             }
 
             var before = Total;
+            var cutsBefore = Cuts;
             var cyclesBefore = _ignoredCycles;
             var workBefore = _work++;
             _pairs.Add(subject);
@@ -598,6 +687,12 @@ internal sealed class Comparison
                         // Without this entry each level multiplies the work of the one below.
                         SettleDifferent(key, frame);
                     }
+                }
+                else if (Cuts != cutsBefore)
+                {
+                    // Walked to the end except for something that could not be compared. It is never taken for equal.
+                    var settledCuts = _caches!.SettledCuts ??= new Dictionary<PairKey, SettledCut>();
+                    settledCuts[key] = new SettledCut(pathCount, _caches.Cut!);
                 }
                 else if (_work - workBefore >= Equivalency.MemoMinWork || _work >= Equivalency.MemoAllWork)
                 {
@@ -883,12 +978,42 @@ internal sealed class Comparison
         }
     }
 
+    private void NoteCut(string cut)
+    {
+        var state = _caches!;
+        if (state.Cuts != int.MaxValue)
+        {
+            state.Cuts++;
+        }
+
+        state.Cut ??= cut;
+    }
+
     private void AddThrew(Exception ex) => Add(Kind.Threw, ex is TargetInvocationException { InnerException: { } inner } ? inner : ex, null);
 
     private void Add(Kind kind, object? actual, object? expected, string? name = null)
     {
-        Total++;
-        if (_quiet || !_collect || (_differences is not null && _differences.Count >= _maxListed))
+        // A pair that could not be walked to the end is not known to differ, so it is not counted as a difference.
+        if (_keep == Keep.Unfinished && kind is Kind.Cycle or Kind.Depth or Kind.Threw or Kind.TooMany)
+        {
+            var path = PathText();
+            var text = Describe(kind, actual, expected, name);
+            NoteCut(path.Length > 0 ? path + " " + text : text);
+            return;
+        }
+
+        // The count stops at the cap. One more would wrap it below zero, and the assertion would pass.
+        if (Total != int.MaxValue)
+        {
+            Total++;
+        }
+
+        if (_keep == Keep.Unfinished)
+        {
+            return;
+        }
+
+        if (_quiet || _keep == Keep.Nothing || (_differences is not null && _differences.Count >= _maxListed))
         {
             return;
         }

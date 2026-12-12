@@ -567,13 +567,27 @@ public abstract class CollectionAssertionsBase<T, TSelf>
         }
 
         var options = EquivalencyOptions.Default;
+        var unfinishedAt = -1;
+        string? unfinished = null;
         for (var i = 0; i < items.Count; i++)
         {
-            if (Equivalency.AreEquivalent(items[i], unexpected, options))
+            if (Equivalency.AreEquivalent(items[i], unexpected, options, out var cut))
             {
                 Fail.With($"Expected {Name} not to contain an item equivalent to {Formatter.Format(unexpected)}, but found one at index {i}.");
                 return And();
             }
+
+            if (cut is not null && unfinished is null)
+            {
+                unfinishedAt = i;
+                unfinished = cut;
+            }
+        }
+
+        // An item that could not be compared to the end is not known to differ, so the assertion cannot pass on it.
+        if (unfinished is not null)
+        {
+            Fail.With($"Expected {Name} not to contain an item equivalent to {Formatter.Format(unexpected)}, but the item at index {unfinishedAt} could not be compared to the end: {unfinished}.");
         }
 
         return And();
@@ -2309,9 +2323,14 @@ public abstract class CollectionAssertionsBase<T, TSelf>
             return And();
         }
 
-        if (Equivalency.AreEquivalent(subject, unexpected, options))
+        if (Equivalency.AreEquivalent(subject, unexpected, options, out var unfinished))
         {
             Fail.With($"Expected {Name} not to be equivalent to {Formatter.Format(unexpected)}, but it was.");
+        }
+        else if (unfinished is not null)
+        {
+            // A comparison that was cut short is not known to differ, so the assertion cannot pass on it.
+            Fail.With($"Expected {Name} not to be equivalent to {Formatter.Format(unexpected)}, but the two could not be compared to the end: {unfinished}.");
         }
 
         return And();
