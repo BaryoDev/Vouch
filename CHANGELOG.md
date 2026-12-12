@@ -8,6 +8,14 @@
 - `BeEquivalentTo` compares an array with more than one dimension, such as `int[,]`, and a `BitArray` item by item. Before, both failed with `M threw RankException` or `Bits threw ArgumentException`, also when the two values were equal. An array with more than one dimension is equivalent only to an array with the same dimensions: `M is an array of 2 by 2, expected an array of 1 by 4`. Its items are numbered in one run, row after row, so the last item of a 2 by 2 array is `M[3]`.
 - `BeEquivalentTo` and `Equal` on a dictionary report a subject key that no expected key asked for when the subject's comparer treats two expected keys as one. An ignore-case dictionary with keys `a` and `b` found both `a` and `A`, the counts agreed, 2 and 2, and the assertion passed without looking at `b`. `BeEquivalentTo` now reads the subject's `Comparer` or `KeyComparer` to tell, so one expected key for each subject key in another case still passes. A subject that hides its comparer, such as a `ReadOnlyDictionary` around an ignore-case dictionary or a dictionary type of your own, now has to hold each key the way the expected pairs write it: `Content-Type` against an expected `content-type` passed before and fails now with `unexpected key "Content-Type"`. `NotEqual` on such a subject no longer fails for two dictionaries that differ this way.
 
+## 0.5.1
+
+One security fix. Vouch.Time has no changes since 0.5.0.
+
+### Security
+
+- `BeEquivalentTo` no longer takes exponential time on nested collections that share items and differ. Each expected item is tried against every unused item of the subject, and a pair found different in such a trial was not remembered, so every level of nesting multiplied the work by about 9. An array that holds the same array 8 times took 8.7 seconds to fail at 7 levels and did not finish in 4 minutes at 9. A pair found different is now remembered for the parent pair it was found under, and both fail in under 30 ms. It is not reused under another parent: a different depth limit or other pairs above it can make the same pair match there. In a fuzz run of 2,000,000 comparisons the result and the differences the message lists did not change. The total in "... and N more differences" differed in 2, as it already does with the memo 0.5.0 added. In a second run of 600,000 comparisons with depth limits and lists matched in any order, 4 that pass on 0.5.0 fail now; those 4 also fail with every memo turned off. Not covered: the same shape when the shared item holds a cyclic reference, with or without `IgnoringCyclicReferences`.
+
 ## 0.5.0
 
 The security fix comes first. Failure messages for tuples, pairs and dates inside them change text, and `BeEquivalentTo` on a `Lazy<T>` subclass or on a type that only looks like a `ValueTask` can change its result, so a test that pins a message or relies on that comparison may need an update. Vouch.Time has no changes since 0.4.0.
