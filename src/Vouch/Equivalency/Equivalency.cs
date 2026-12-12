@@ -578,8 +578,9 @@ internal sealed class Comparison
                     }
 
                     // Counted when it is ignored, and when it fails a stop-on-first walk: either way what the pairs
-                    // above it come to depends on where they were reached from, so they are not settled.
-                    if (Options.IgnoreCycles || _stopOnFirst)
+                    // above it come to depends on where they were reached from, so they are not settled. A negative
+                    // assertion counts the cycle as a cut, not a difference, and settles the pairs above it as cut.
+                    if (Options.IgnoreCycles || (_stopOnFirst && _keep != Keep.Unfinished))
                     {
                         _ignoredCycles++;
                     }
