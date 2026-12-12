@@ -2211,6 +2211,37 @@ public class EquivalencyTests
         Assert.EndsWith(", but found one at index 1.", Message(() => xs.Should().NotContainEquivalentOf(new Flaky())));
     }
 
+    // Parent and Child are read before Name, so the cycle is met before the member that differs.
+    public class BackFirst { public BackFirst? Parent; public BackFirst? Child; public string Name = ""; }
+
+    private static BackFirst BackFirstFamily(string name)
+    {
+        var parent = new BackFirst { Name = name };
+        parent.Child = new BackFirst { Name = "c", Parent = parent };
+        return parent;
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_passes_when_a_difference_follows_a_cyclic_reference()
+    {
+        new[] { BackFirstFamily("x") }.Should().NotBeEquivalentTo(new[] { BackFirstFamily("y") });
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_passes_when_a_difference_follows_a_cyclic_reference()
+    {
+        new[] { BackFirstFamily("x") }.Should().NotContainEquivalentOf(BackFirstFamily("y"));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_a_cyclic_reference_declared_before_every_other_member()
+    {
+        var xs = new[] { BackFirstFamily("x") };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Child.Parent is a cyclic reference.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { BackFirstFamily("x") })));
+    }
+
     [Fact]
     public void Difference_count_stops_at_the_cap_and_the_assertion_still_fails()
     {
