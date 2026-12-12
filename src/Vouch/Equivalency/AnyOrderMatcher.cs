@@ -29,6 +29,7 @@ internal sealed class AnyOrderMatcher
         for (var i = 0; i < expected.Length && !run.Stop; i++)
         {
             var item = expected[i];
+            run.StartItem();
             matcher._cheap = run.CapReached;
             var match = i < subject.Length && !matcher._used[i] && run.Probe(subject[i], item, i)
                 ? i
