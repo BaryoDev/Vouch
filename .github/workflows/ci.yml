@@ -39,3 +39,20 @@ jobs:
 
       - name: Check samples
         run: bash samples/check.sh
+
+  aot:
+    # Publishes a small app with Native AOT and runs it, so a member the trimmer drops shows up as a failed check.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish with Native AOT
+        run: dotnet publish tests/Vouch.AotSmoke --configuration Release --runtime linux-x64 --output aot-out
+
+      - name: Run
+        run: ./aot-out/Vouch.AotSmoke
