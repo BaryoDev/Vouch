@@ -573,8 +573,7 @@ internal sealed class Comparison
             }
 
             // A subtree that hit an ignored cycle depends on the pairs above it, so it is not settled.
-            // At the cap the count no longer says whether this pair differed, so it is not settled either.
-            if (memoize && _ignoredCycles == cyclesBefore && Total != int.MaxValue)
+            if (memoize && _ignoredCycles == cyclesBefore)
             {
                 if (Total != before)
                 {

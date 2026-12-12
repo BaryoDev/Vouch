@@ -2234,4 +2234,31 @@ public class EquivalencyTests
         Assert.StartsWith("Expected subject to be equivalent to the expected NineWide, but:\n  A.A.A.A.A.A.A.A.A.A.A was 1, expected 2.", message);
         Assert.EndsWith("\n  ... and 2147483637 more differences", message);
     }
+
+    [Fact]
+    public void Equal_pairs_are_still_settled_after_the_difference_count_hits_the_cap()
+    {
+        // The first member hits the cap. The second is a large graph that is equal, and it must still be
+        // settled pair by pair. Walking it again for every path is 9^8 visits, about half a minute.
+        static NineWide Nine(int leaf, int levels)
+        {
+            object node = new NineWide { A = leaf };
+            for (var i = 0; i < levels; i++)
+            {
+                node = new NineWide { A = node, B = node, C = node, D = node, E = node, F = node, G = node, H = node, I = node };
+            }
+
+            return (NineWide)node;
+        }
+
+        var subject = new FanTail { First = Nine(1, 10), Last = Nine(5, 8) };
+        var expected = new FanTail { First = Nine(2, 10), Last = Nine(5, 8) };
+        var sw = Stopwatch.StartNew();
+        var message = Message(() => subject.Should().BeEquivalentTo(expected));
+        Assert.True(sw.ElapsedMilliseconds < 10_000);
+        Assert.StartsWith("Expected subject to be equivalent to the expected FanTail, but:\n  First.A.A.A.A.A.A.A.A.A.A.A was 1, expected 2.", message);
+        Assert.DoesNotContain("Last", message);
+    }
+
+    public class FanTail { public object? First; public object? Last; }
 }
