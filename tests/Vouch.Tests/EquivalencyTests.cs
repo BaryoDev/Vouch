@@ -2473,6 +2473,57 @@ public class EquivalencyTests
         Assert.Equal(2, reads.Reads);
     }
 
+    public sealed class Member
+    {
+        private readonly ReadCount _reads;
+        private readonly string _name;
+
+        public Member(string name, ReadCount reads)
+        {
+            _name = name;
+            _reads = reads;
+        }
+
+        public string Name
+        {
+            get
+            {
+                _reads.Reads++;
+                return _name;
+            }
+        }
+
+        public Team? Owner;
+        public int Id;
+    }
+
+    public sealed class Team { public List<Member> Members = []; public Team? Up; }
+
+    // Every item holds the same cyclic team, whose list holds every item, and the Id that tells them apart is read after
+    // the team. Each item was compared on its own and walked the whole team again: 1,000,999 reads of Name for 500.
+    [Fact]
+    public void NotContainEquivalentOf_walks_a_shared_cyclic_owner_once_for_all_items()
+    {
+        const int n = 500;
+        var reads = new ReadCount();
+        Member[] Members()
+        {
+            var team = new Team();
+            team.Up = team;
+            for (var i = 0; i < n; i++)
+            {
+                team.Members.Add(new Member("n", reads) { Owner = team, Id = i });
+            }
+
+            return [.. team.Members];
+        }
+
+        var xs = Members();
+        var other = Members();
+        var msg = Bounded(() => Message(() => xs.Should().NotContainEquivalentOf(other[^1])));
+        Assert.EndsWith($", but the item at index {n - 1} could not be compared to the end: Owner.Members[0].Owner is a cyclic reference.", msg);
+        Assert.InRange(reads.Reads, 1, 10 * n);
+    }
 
     [Fact]
     public void Difference_count_stops_at_the_cap_and_the_assertion_still_fails()

@@ -807,9 +807,18 @@ internal sealed class Comparison
 
         _work += members.Length >> Equivalency.MemberWorkShift;
         var selected = 0;
-        for (var i = 0; i < members.Length && !Stop; i++)
+
+        // A negative assertion reads the scalar members first. A difference there settles the pair before a cycle
+        // or a large graph under another member is walked, which NotContainEquivalentOf does again for every item.
+        var scalarsFirst = _keep == Keep.Unfinished;
+        for (var i = 0; i < members.Length * (scalarsFirst ? 2 : 1) && !Stop; i++)
         {
-            var member = members[i];
+            var member = members[i % members.Length];
+            if (scalarsFirst && MemberCache.IsScalarType(member.Type) != i < members.Length)
+            {
+                continue;
+            }
+
             var subjectName = member.Name;
             var isMapped = false;
             Func<object, object, bool>? memberComparer = null;
