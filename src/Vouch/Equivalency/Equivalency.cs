@@ -239,7 +239,8 @@ internal sealed class Comparison
     private readonly record struct Settled(int Depth, int Failures);
 
     // For a negative assertion: a pair walked to the end except for something that could not be compared, and the first
-    // such cut inside it. Reaching it again counts that cut again, so it is never taken for equal and never walked twice.
+    // such cut inside it. Reaching it again at Depth or deeper counts that cut again, so it is never taken for equal and
+    // not walked again. Reached shallower, it is walked again: the depth limit may have cut it short.
     private readonly record struct SettledCut(int Depth, string Cut);
 
     // Created with the first of them. Most comparisons need none, so they cost one field, not three.
@@ -614,7 +615,7 @@ internal sealed class Comparison
                 if (_keep == Keep.Unfinished
                     && _caches!.SettledCuts is { } settledCuts
                     && settledCuts.TryGetValue(key, out var knownCut)
-                    && pathCount <= knownCut.Depth)
+                    && pathCount >= knownCut.Depth)
                 {
                     NoteCut(knownCut.Cut);
                     return;

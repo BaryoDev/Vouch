@@ -2399,6 +2399,80 @@ public class EquivalencyTests
         Assert.InRange(reads.Reads, 1, 10_000);
     }
 
+    public class Reach { public string Name = ""; public Reach? Next; public Reach? Other; }
+
+    // P is met first at the end of a long Next chain, where the depth limit cuts it short, and then right under the
+    // root through Other, where the leaf that differs is in reach. A cut found deep says nothing about a shallower visit.
+    [Fact]
+    public void Pair_cut_by_the_depth_limit_deep_down_is_walked_again_where_it_is_shallower()
+    {
+        static Reach Build(string leaf)
+        {
+            var q = new Reach { Name = leaf };
+            for (var i = 0; i < 3; i++)
+            {
+                q = new Reach { Name = "q", Next = q };
+            }
+
+            var p = new Reach { Name = "P", Next = q };
+            var tail = p;
+            for (var i = 0; i < 5; i++)
+            {
+                tail = new Reach { Name = "c", Next = tail };
+            }
+
+            return new Reach { Name = "R", Next = tail, Other = p };
+        }
+
+        new[] { Build("a") }.Should().NotBeEquivalentTo(new[] { Build("b") });
+        new[] { Build("a") }.Should().NotBeEquivalentTo(new[] { Build("b") }, o => o.WithStrictOrdering());
+        new[] { Build("a") }.Should().NotContainEquivalentOf(Build("b"));
+    }
+
+    public sealed class CutBelow
+    {
+        private readonly ReadCount? _reads;
+
+        public CutBelow(ReadCount? reads = null) => _reads = reads;
+
+        public int V
+        {
+            get
+            {
+                if (_reads is not null)
+                {
+                    _reads.Reads++;
+                }
+
+                return 1;
+            }
+        }
+
+        public CutBelow? First;
+        public CutBelow? Second;
+        public CutBelow? Loop;
+        public object? Tail;
+    }
+
+    // P holds a cycle, so it is cut short where it is first met, right under the root. Met again three levels further
+    // down, it can only be cut sooner, so it is not walked again. Tail differs and is read last, as it is not declared
+    // as a scalar.
+    [Fact]
+    public void Pair_cut_short_is_not_walked_again_where_it_is_deeper()
+    {
+        var reads = new ReadCount();
+        CutBelow Build(string tail)
+        {
+            var p = new CutBelow(reads);
+            p.Loop = p;
+            var chain = new CutBelow { Second = new CutBelow { Second = new CutBelow { Second = p } } };
+            return new CutBelow { First = p, Second = chain, Tail = tail };
+        }
+
+        new[] { Build("a") }.Should().NotBeEquivalentTo(new[] { Build("b") }, o => o.WithStrictOrdering());
+        Assert.Equal(2, reads.Reads);
+    }
+
 
     [Fact]
     public void Difference_count_stops_at_the_cap_and_the_assertion_still_fails()
