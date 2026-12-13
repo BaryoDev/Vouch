@@ -28,6 +28,8 @@ internal sealed class MemberGetter
 
     public Type Type { get; }
 
+    public Type? DeclaringType => _property is not null ? _property.DeclaringType : _field!.DeclaringType;
+
     public object? Get(object target) => _property is not null ? _property.GetValue(target) : _field!.GetValue(target);
 }
 
@@ -160,20 +162,37 @@ internal static class MemberCache
     internal static MemberGetter[] Read(Type type)
     {
         var members = new List<MemberGetter>();
+        Dictionary<string, int>? byName = null;
         foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (property.GetMethod is not null && property.GetIndexParameters().Length == 0)
             {
-                members.Add(new MemberGetter(property));
+                Keep(members, ref byName, new MemberGetter(property));
             }
         }
 
         foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
         {
-            members.Add(new MemberGetter(field));
+            Keep(members, ref byName, new MemberGetter(field));
         }
 
         return members.ToArray();
+    }
+
+    // Reflection also lists a base member that a derived class hides with `new` under another type. Code that
+    // names the member gets the most derived one, so that is the one kept, and each name is listed once.
+    private static void Keep(List<MemberGetter> members, ref Dictionary<string, int>? byName, MemberGetter member)
+    {
+        byName ??= new Dictionary<string, int>();
+        if (!byName.TryGetValue(member.Name, out var at))
+        {
+            byName[member.Name] = members.Count;
+            members.Add(member);
+        }
+        else if (member.DeclaringType is { } declaring && members[at].DeclaringType is { } kept && declaring.IsSubclassOf(kept))
+        {
+            members[at] = member;
+        }
     }
 
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]

@@ -242,4 +242,49 @@ public class DictionaryAssertionsTests
         Assert.Contains("Because why", Message(() => Sample().Should().NotContainKeys(new[] { "a" }, "why")));
         Assert.Contains("Because why", Message(() => Sample().Should().ContainValues(new[] { 9 }, "why")));
     }
+
+    private static Dictionary<string, int> IgnoreCase(params string[] keys)
+    {
+        var dictionary = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in keys)
+        {
+            dictionary[key] = 1;
+        }
+
+        return dictionary;
+    }
+
+    // The wrapper answers "a" and "A" with one entry and hides its comparer, so both keys are found and the counts
+    // agree, 2 and 2. Its key "b" is not among the expected keys.
+    [Fact]
+    public void Equal_reports_a_key_no_expected_key_asked_for_when_the_subject_hides_its_comparer()
+    {
+        var subject = new ReadOnlyDictionary<string, int>(IgnoreCase("a", "b"));
+        var expected = new Dictionary<string, int> { ["a"] = 1, ["A"] = 1 };
+        Assert.Equal(
+            "Expected subject to equal [[\"a\"] = 1, [\"A\"] = 1], but it differs:\n  unexpected key \"b\" with value 1",
+            Message(() => subject.Should().Equal(expected)));
+        subject.Should().NotEqual(expected);
+    }
+
+    [Fact]
+    public void Equal_still_passes_for_a_subject_that_hides_its_comparer_and_holds_the_expected_keys()
+    {
+        var subject = new ReadOnlyDictionary<string, int>(IgnoreCase("a", "b"));
+        subject.Should().Equal(new Dictionary<string, int> { ["a"] = 1, ["b"] = 1 });
+        Assert.Throws<VouchException>(() => subject.Should().NotEqual(new Dictionary<string, int> { ["b"] = 1, ["a"] = 1 }));
+    }
+
+    // Without the comparer there is no telling which entry answered "B", so a key that is not among the expected
+    // ones as written is reported. A Dictionary shows its comparer and passes.
+    [Fact]
+    public void Equal_needs_the_keys_as_written_when_the_subject_hides_its_comparer()
+    {
+        var expected = new Dictionary<string, int> { ["a"] = 1, ["B"] = 1 };
+        IgnoreCase("a", "b").Should().Equal(expected);
+        var subject = new ReadOnlyDictionary<string, int>(IgnoreCase("a", "b"));
+        Assert.Equal(
+            "Expected subject to equal [[\"a\"] = 1, [\"B\"] = 1], but it differs:\n  unexpected key \"b\" with value 1",
+            Message(() => subject.Should().Equal(expected)));
+    }
 }
