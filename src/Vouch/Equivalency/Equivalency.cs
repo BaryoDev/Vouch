@@ -454,6 +454,7 @@ internal sealed class Comparison
         Push(index);
         CompareValues(subject, expectation);
         var equivalent = Total == 0 && (state is null || state.Cuts == 0);
+        LastProbeInconclusive = Total == 0 && !equivalent;
         Restore(pathCount, pairCount);
         if (state is not null)
         {
@@ -477,6 +478,17 @@ internal sealed class Comparison
         return equivalent;
     }
 
+    // For a negative assertion: the last probe found no difference but was cut short.
+    public bool LastProbeInconclusive { get; private set; }
+
+    public int CutCount => Cuts;
+
+    // For a negative assertion: an earlier item of this list was left open (cutsBefore is the count when the list
+    // started), so the list can no longer be equivalent, and the current item has a pair it may match. Looking on for a
+    // match it can walk to the end costs time for every item. It can miss a difference that such a match would show,
+    // and then the assertion fails as unfinished.
+    public bool ItemIsOpen(int cutsBefore) => _keep == Keep.Unfinished && _caches!.Cuts > cutsBefore && _caches.Inconclusive is not null;
+
     // The matcher starts each expected item here, so one item's cut probes are not held against the next.
     public void StartItem()
     {
@@ -486,19 +498,20 @@ internal sealed class Comparison
         }
     }
 
-    public void ReportNotFound(int index, object? expected)
+    // True when the item may still have a match: a pair it was tried against could not be compared to the end.
+    public bool ReportNotFound(int index, object? expected)
     {
         if (_keep == Keep.Unfinished && _caches!.Inconclusive is { } unknown)
         {
-            // Some pair it was tried against could not be compared to the end, so the item may have a match.
             _caches.Inconclusive = null;
             NoteCut(unknown);
-            return;
+            return true;
         }
 
         Push(index);
         Add(Kind.NotFound, null, expected);
         _path.RemoveAt(_path.Count - 1);
+        return false;
     }
 
     // The one place that decides how a type is compared; options can override the classification.

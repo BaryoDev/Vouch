@@ -2344,6 +2344,62 @@ public class EquivalencyTests
         Assert.True(sw.ElapsedMilliseconds < 5_000);
     }
 
+    public sealed class SelfCell
+    {
+        private readonly string _name;
+        private readonly ReadCount? _reads;
+
+        public SelfCell(string name, ReadCount? reads = null)
+        {
+            _name = name;
+            _reads = reads;
+            Self = this;
+        }
+
+        public string Name
+        {
+            get
+            {
+                if (_reads is not null)
+                {
+                    _reads.Reads++;
+                }
+
+                return _name;
+            }
+        }
+
+        public SelfCell? Self;
+    }
+
+    // Both expected items can only match the subject's "a", which is cut short by its cycle. "z" matches neither,
+    // so the lists differ whatever "a" turns out to be.
+    [Fact]
+    public void NotBeEquivalentTo_passes_when_a_subject_item_matches_no_expected_item_and_the_others_were_cut_short()
+    {
+        new[] { new SelfCell("a"), new SelfCell("z") }.Should().NotBeEquivalentTo(new[] { new SelfCell("a"), new SelfCell("a") });
+        new[] { new SelfCell("z"), new SelfCell("a") }.Should().NotBeEquivalentTo(new[] { new SelfCell("a"), new SelfCell("a") });
+        var xs = new[] { new SelfCell("a"), new SelfCell("z") };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Self is a cyclic reference.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { new SelfCell("z"), new SelfCell("a") })));
+    }
+
+    // Once one item was cut short the list can no longer be equivalent, so each later item stops at the first pair it
+    // may match. Trying every item against every other read Name about 2 million times for 1,000 items.
+    [Fact]
+    public void NotBeEquivalentTo_on_identical_self_cyclic_items_reads_each_item_a_few_times()
+    {
+        var reads = new ReadCount();
+        SelfCell[] Cells() => Enumerable.Range(0, 1_000).Select(_ => new SelfCell("x", reads)).ToArray();
+        var xs = Cells();
+        var expected = Cells();
+        var msg = Bounded(() => Message(() => xs.Should().NotBeEquivalentTo(expected)));
+        Assert.EndsWith(", but the two could not be compared to the end: [0].Self is a cyclic reference.", msg);
+        Assert.InRange(reads.Reads, 1, 10_000);
+    }
+
+
     [Fact]
     public void Difference_count_stops_at_the_cap_and_the_assertion_still_fails()
     {

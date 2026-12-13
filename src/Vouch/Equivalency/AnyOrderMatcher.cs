@@ -10,6 +10,10 @@ internal sealed class AnyOrderMatcher
     private readonly Comparison _run;
     private readonly object?[] _subject;
     private readonly bool[] _used;
+    private bool[]? _possible;
+
+    // For a negative assertion: once an item of this list was left open, the list can no longer be equivalent.
+    private int _cutsBefore;
     private Indexes? _indexes;
     private bool _cheap;
     private int _firstUnused;
@@ -25,24 +29,81 @@ internal sealed class AnyOrderMatcher
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     public static void Run(Comparison run, object?[] subject, object?[] expected)
     {
-        var matcher = new AnyOrderMatcher(run, subject) { _exactNumbers = SingleNumericType(subject, expected) };
+        var matcher = new AnyOrderMatcher(run, subject) { _exactNumbers = SingleNumericType(subject, expected), _cutsBefore = run.CutCount };
+        List<int>? open = null;
         for (var i = 0; i < expected.Length && !run.Stop; i++)
         {
             var item = expected[i];
             run.StartItem();
             matcher._cheap = run.CapReached;
-            var match = i < subject.Length && !matcher._used[i] && run.Probe(subject[i], item, i)
+            var match = i < subject.Length && !matcher._used[i] && matcher.Try(i, item, i)
                 ? i
-                : matcher.Find(item, i);
+                : run.ItemIsOpen(matcher._cutsBefore) ? -1 : matcher.Find(item, i);
             if (match < 0)
             {
-                run.ReportNotFound(i, item);
+                if (run.ReportNotFound(i, item))
+                {
+                    (open ??= new List<int>()).Add(i);
+                }
             }
             else
             {
                 matcher._used[match] = true;
             }
         }
+
+        if (open is not null && !run.Stop)
+        {
+            matcher.ProveUnmatched(expected, open);
+        }
+    }
+
+    // For a negative assertion. Some expected items may match a pair that was cut short. A subject item left over that
+    // differs from every one of them has nothing to match, so the lists differ whatever the cut pairs turn out to be.
+    [RequiresUnreferencedCode(TrimMessages.Equivalency)]
+    private void ProveUnmatched(object?[] expected, List<int> open)
+    {
+        for (var j = 0; j < _subject.Length; j++)
+        {
+            if (_used[j] || (_possible is not null && _possible[j]))
+            {
+                continue;
+            }
+
+            var unmatched = true;
+            foreach (var i in open)
+            {
+                if (_run.Probe(_subject[j], expected[i], i) || _run.LastProbeInconclusive)
+                {
+                    unmatched = false;
+                    break;
+                }
+            }
+
+            if (unmatched)
+            {
+                _run.StartItem();
+                _run.ReportNotFound(open[0], expected[open[0]]);
+                return;
+            }
+        }
+    }
+
+    // Probes one pair and notes a subject item that was cut short with no difference, so it may still have a match.
+    [RequiresUnreferencedCode(TrimMessages.Equivalency)]
+    private bool Try(int node, object? item, int index)
+    {
+        if (_run.Probe(_subject[node], item, index))
+        {
+            return true;
+        }
+
+        if (_run.LastProbeInconclusive)
+        {
+            (_possible ??= new bool[_subject.Length])[node] = true;
+        }
+
+        return false;
     }
 
     private static bool SingleNumericType(object?[] subject, object?[] expected)
@@ -266,7 +327,7 @@ internal sealed class AnyOrderMatcher
         if (hashIndex.Buckets.TryGetValue(hash, out var bucket))
         {
             var match = Walk(ref hashIndex.Heads[bucket], hashIndex.Next, item, index);
-            if (match >= 0)
+            if (match >= 0 || _run.ItemIsOpen(_cutsBefore))
             {
                 return match;
             }
@@ -302,9 +363,14 @@ internal sealed class AnyOrderMatcher
             }
             else
             {
-                if (_run.Probe(_subject[node], item, index))
+                if (Try(node, item, index))
                 {
                     return node;
+                }
+
+                if (_run.ItemIsOpen(_cutsBefore))
+                {
+                    return -1;
                 }
 
                 previous = node;
@@ -326,9 +392,14 @@ internal sealed class AnyOrderMatcher
 
         for (var j = _firstUnused; j < _subject.Length; j++)
         {
-            if (!_used[j] && _run.Probe(_subject[j], item, index))
+            if (!_used[j] && Try(j, item, index))
             {
                 return j;
+            }
+
+            if (_run.ItemIsOpen(_cutsBefore))
+            {
+                return -1;
             }
         }
 
