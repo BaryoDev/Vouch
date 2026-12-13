@@ -180,10 +180,7 @@ internal static class Formatter
                 sb.Append(((IFormattable)value).ToString(null, Invariant)); return;
             case BigInteger or Complex or Vector2 or Vector3 or Vector4:
                 AppendCapped(sb, ((IFormattable)value).ToString(null, Invariant)); return;
-            case DateTime dt: sb.Append(dt.ToString("o", Invariant)); return;
-            case DateTimeOffset dto: sb.Append(dto.ToString("o", Invariant)); return;
-            case DateOnly dateOnly: sb.Append(dateOnly.ToString("yyyy-MM-dd", Invariant)); return;
-            case TimeOnly timeOnly: sb.Append(timeOnly.ToString("o", Invariant)); return;
+            case DateTime or DateTimeOffset or DateOnly or TimeOnly: WriteDate(sb, value); return;
             case TimeSpan ts: sb.Append(ts.ToString("c", Invariant)); return;
             case Guid g: sb.Append(g.ToString("D", Invariant)); return;
             case Enum e: sb.Append(TypeName(e.GetType())).Append('.').Append(e.ToString()); return;
@@ -528,12 +525,18 @@ internal static class Formatter
     }
 
     // One item of a tuple or a DictionaryEntry. It keeps the plain text the value's own ToString gave it ("(1, a)",
-    // nothing for null, "True"), because people and tests match on messages. A number or a date gets that text with
-    // the invariant culture. Anything that can hold other values goes through Write one level down, so MaxDepth reaches it.
+    // nothing for null, "True"), because people and tests match on messages. A number gets that text with the
+    // invariant culture. A date prints as it does on its own. Anything that can hold other values goes through Write one level down, so MaxDepth reaches it.
     // That includes a formattable class that derives from System.Tuple and keeps Tuple's ToString.
     private static void WriteUnquoted(StringBuilder sb, object? item, int depth, FormatState state)
     {
-        if (IsNumberOrDate(item))
+        // The invariant default text drops the fraction of a second, and a TimeOnly's seconds, so two items that
+        // differ only there printed the same.
+        if (item is DateTime or DateTimeOffset or DateOnly or TimeOnly)
+        {
+            WriteDate(sb, item);
+        }
+        else if (IsNumberOrDate(item))
         {
             AppendCapped(sb, ((IFormattable)item).ToString(null, Invariant));
         }
@@ -545,6 +548,17 @@ internal static class Formatter
         else if (item is not null)
         {
             Write(sb, item, depth + 1, state);
+        }
+    }
+
+    private static void WriteDate(StringBuilder sb, object value)
+    {
+        switch (value)
+        {
+            case DateTime dt: sb.Append(dt.ToString("o", Invariant)); break;
+            case DateTimeOffset dto: sb.Append(dto.ToString("o", Invariant)); break;
+            case DateOnly dateOnly: sb.Append(dateOnly.ToString("yyyy-MM-dd", Invariant)); break;
+            case TimeOnly timeOnly: sb.Append(timeOnly.ToString("o", Invariant)); break;
         }
     }
 
