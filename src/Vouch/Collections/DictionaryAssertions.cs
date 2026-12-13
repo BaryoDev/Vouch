@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 
 namespace Vouch;
@@ -388,12 +389,13 @@ public sealed class DictionaryAssertions<TKey, TValue>
         Dictionary<TKey, TValue> d => d.Comparer,
         ConcurrentDictionary<TKey, TValue> c => c.Comparer,
         ImmutableDictionary<TKey, TValue> i => i.KeyComparer,
+        FrozenDictionary<TKey, TValue> f => f.Comparer,
         _ => EqualityComparer<TKey>.Default,
     };
 
     // The subject types whose comparer KeyComparer and NewKeySet can read.
     private bool ComparerIsKnown => Source is Dictionary<TKey, TValue> or ConcurrentDictionary<TKey, TValue> or ImmutableDictionary<TKey, TValue>
-        or SortedDictionary<TKey, TValue> or SortedList<TKey, TValue> or ImmutableSortedDictionary<TKey, TValue>;
+        or FrozenDictionary<TKey, TValue> or SortedDictionary<TKey, TValue> or SortedList<TKey, TValue> or ImmutableSortedDictionary<TKey, TValue>;
 
     // A set that treats keys the way the subject's own lookup does.
     private ISet<TKey> NewKeySet() => Source switch
