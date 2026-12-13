@@ -206,7 +206,8 @@ internal static class MemberCache
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     private static bool OverridesEquals(Type type)
     {
-        var declaring = type.GetMethod(nameof(object.Equals), [typeof(object)])?.DeclaringType;
+        // Zero generic parameters: a generic Equals<T>(object) next to the override would make the lookup ambiguous.
+        var declaring = type.GetMethod(nameof(object.Equals), 0, [typeof(object)])?.DeclaringType;
         return declaring is not null && declaring != typeof(object) && declaring != typeof(ValueType);
     }
 }
