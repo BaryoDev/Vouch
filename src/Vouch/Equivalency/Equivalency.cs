@@ -179,6 +179,7 @@ internal sealed class Comparison
         TooMany,
         NoMembers,
         NoneSelected,
+        Shape,
     }
 
     private struct Step
@@ -272,7 +273,9 @@ internal sealed class Comparison
             return direct;
         }
 
-        if (sequence is ICollection collection)
+        // CopyTo cannot fill an object[] from an array with more than one dimension, and a few collections
+        // (BitArray) refuse that target. Those are read by enumeration below.
+        if (sequence is ICollection collection && sequence is not Array { Rank: > 1 })
         {
             if (collection.Count > Equivalency.MaxItems)
             {
@@ -280,8 +283,14 @@ internal sealed class Comparison
             }
 
             var copy = new object?[collection.Count];
-            collection.CopyTo(copy, 0);
-            return copy;
+            try
+            {
+                collection.CopyTo(copy, 0);
+                return copy;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidCastException or ArrayTypeMismatchException)
+            {
+            }
         }
 
         var arrays = (_caches ??= new Caches()).Arrays ??= new Dictionary<object, object?[]>(ReferenceEqualityComparer.Instance);
@@ -784,6 +793,14 @@ internal sealed class Comparison
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     private void CompareSequences(object subject, object expectation)
     {
+        // The items of an array with more than one dimension are read in one run, so 2 by 2 and 1 by 4 would
+        // look the same from here on.
+        if (expectation is Array { Rank: > 1 } grid && !SameShape(subject, grid))
+        {
+            Add(Kind.Shape, subject, expectation);
+            return;
+        }
+
         var actual = Elements(subject);
         var expected = Elements(expectation);
         _work += expected.Length;
@@ -851,6 +868,141 @@ internal sealed class Comparison
                 }
             }
         }
+        else if (actual.Count == expected.Count)
+        {
+            var rules = KeyRules(subject);
+            if (rules is null || !rules.Equals(KeyRules(expectation)))
+            {
+                ReportKeysNeverAskedFor(actual, expected, rules);
+            }
+        }
+    }
+
+    // Every expected key was found and the counts agree. A subject that treats two expected keys as one (an
+    // ignore-case dictionary asked for "a" and "A") still has a key of its own that no expected key asked for.
+    // With the subject's comparer the answer is exact. Without one, a key the expectation does not hold is reported.
+    // A comparer that only implements the generic interfaces cannot be asked, so the check is skipped.
+    private void ReportKeysNeverAskedFor(DictionaryView actual, DictionaryView expected, object? rules)
+    {
+        if (rules is not null and not IEqualityComparer and not IComparer)
+        {
+            return;
+        }
+
+        ISet<object>? asked = null;
+        foreach (var entry in actual.Entries())
+        {
+            if (Stop)
+            {
+                return;
+            }
+
+            if (expected.TryGetValue(entry.Key, out _))
+            {
+                continue;
+            }
+
+            try
+            {
+                asked ??= AskedKeys(expected, rules);
+                if (asked is not null && asked.Contains(entry.Key))
+                {
+                    continue;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The comparer could not take these keys. The key counts as not asked for.
+            }
+
+            Add(Kind.UnexpectedKey, entry.Key, null);
+        }
+    }
+
+    // The comparer a dictionary looks its keys up with, where it says so in a public Comparer or KeyComparer property.
+    [RequiresUnreferencedCode(TrimMessages.Equivalency)]
+    private static object? KeyRules(object dictionary)
+    {
+        try
+        {
+            var shape = MemberCache.ShapeOf(dictionary.GetType());
+            return (shape.Find("Comparer") ?? shape.Find("KeyComparer"))?.Get(dictionary);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    // The expected keys in a set that treats keys the way the subject does, or null when its comparer cannot be used here.
+    private static ISet<object>? AskedKeys(DictionaryView expected, object? rules)
+    {
+        ISet<object> keys;
+        if (rules is IEqualityComparer equality)
+        {
+            keys = new HashSet<object>(new KeyEquality(equality));
+        }
+        else if (rules is IComparer order)
+        {
+            keys = new SortedSet<object>(Comparer<object>.Create(order.Compare));
+        }
+        else
+        {
+            return null;
+        }
+
+        foreach (var entry in expected.Entries())
+        {
+            keys.Add(entry.Key);
+        }
+
+        return keys;
+    }
+
+    private sealed class KeyEquality(IEqualityComparer inner) : IEqualityComparer<object>
+    {
+        public new bool Equals(object? x, object? y) => inner.Equals(x, y);
+
+        public int GetHashCode(object obj) => inner.GetHashCode(obj);
+    }
+
+    private static bool SameShape(object subject, Array expected)
+    {
+        if (subject is not Array actual || actual.Rank != expected.Rank)
+        {
+            return false;
+        }
+
+        for (var d = 0; d < expected.Rank; d++)
+        {
+            if (actual.GetLength(d) != expected.GetLength(d))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string ShapeText(object? value)
+    {
+        if (value is not Array array)
+        {
+            return "not an array";
+        }
+
+        var sb = new StringBuilder("an array of ");
+        for (var d = 0; d < array.Rank; d++)
+        {
+            if (d > 0)
+            {
+                sb.Append(" by ");
+            }
+
+            sb.Append(array.GetLength(d));
+        }
+
+        return sb.ToString();
     }
 
     internal static bool ScalarEquals(object subject, object expectation)
@@ -909,6 +1061,7 @@ internal sealed class Comparison
         Kind.TooMany => $"has more than {Equivalency.MaxItems} items, not compared",
         Kind.NoMembers => "has no members to compare",
         Kind.NoneSelected => "has no members found for comparison, all were excluded",
+        Kind.Shape => $"is {ShapeText(actual)}, expected {ShapeText(expected)}",
         _ => $"threw {actual!.GetType().Name}: {((Exception)actual).Message}",
     };
 
