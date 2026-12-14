@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A test now pins the 0.6.0 fix for `BeEquivalentTo` passing after more than `int.MaxValue` differences: a tower of nine members holding the same child, ten levels deep, with a second difference after the nine. No change to the library.
+
 ## 0.6.0
 
 Several assertions give another verdict or message than 0.5.1, so a test may need an update. `NotBeEquivalentTo` and `NotContainEquivalentOf` fail where they passed on a comparison that was cut short, `BeEquivalentTo` and `Equal` on a dictionary with a hidden comparer can fail where they passed, and a date inside a tuple prints in another form. Vouch.Time has no changes since 0.5.1.
