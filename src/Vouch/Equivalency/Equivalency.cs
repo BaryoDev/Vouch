@@ -256,6 +256,9 @@ internal sealed class Comparison
         public string? Cut;
         public string? Inconclusive;
         public int Cuts;
+
+        // The cut count when the list being matched started.
+        public int ListCutsBefore;
     }
 
     private static readonly List<Difference> NoDifferences = new();
@@ -491,13 +494,34 @@ internal sealed class Comparison
     // For a negative assertion: the last probe found no difference but was cut short.
     public bool LastProbeInconclusive { get; private set; }
 
-    public int CutCount => Cuts;
+    public bool IsNegative => _keep == Keep.Unfinished;
 
-    // For a negative assertion: an earlier item of this list was left open (cutsBefore is the count when the list
-    // started), so the list can no longer be equivalent, and the current item has a pair it may match. Looking on for a
-    // match it can walk to the end costs time for every item. It can miss a difference that such a match would show,
-    // and then the assertion fails as unfinished.
-    public bool ItemIsOpen(int cutsBefore) => _keep == Keep.Unfinished && _caches!.Cuts > cutsBefore && _caches.Inconclusive is not null;
+    // The any-order matcher notes where its list started, and gives back the outer list's mark. The mark lives here, in
+    // the state a negative assertion has, because a field on the matcher would cost every positive assertion.
+    public int BeginList()
+    {
+        if (_keep != Keep.Unfinished)
+        {
+            return 0;
+        }
+
+        var outer = _caches!.ListCutsBefore;
+        _caches.ListCutsBefore = _caches.Cuts;
+        return outer;
+    }
+
+    public void EndList(int outer)
+    {
+        if (_keep == Keep.Unfinished)
+        {
+            _caches!.ListCutsBefore = outer;
+        }
+    }
+
+    // For a negative assertion: an earlier item of this list was left open, so the list can no longer be equivalent, and
+    // the current item has a pair it may match. Looking on for a match it can walk to the end costs time for every item.
+    // It can miss a difference that such a match would show, and then the assertion fails as unfinished.
+    public bool ItemIsOpen() => _keep == Keep.Unfinished && _caches!.Cuts > _caches.ListCutsBefore && _caches.Inconclusive is not null;
 
     // The matcher starts each expected item here, so one item's cut probes are not held against the next.
     public void StartItem()

@@ -10,10 +10,6 @@ internal sealed class AnyOrderMatcher
     private readonly Comparison _run;
     private readonly object?[] _subject;
     private readonly bool[] _used;
-    private bool[]? _possible;
-
-    // For a negative assertion: once an item of this list was left open, the list can no longer be equivalent.
-    private int _cutsBefore;
     private Indexes? _indexes;
     private bool _cheap;
     private int _firstUnused;
@@ -23,13 +19,17 @@ internal sealed class AnyOrderMatcher
     {
         _run = run;
         _subject = subject;
-        _used = new bool[subject.Length];
+
+        // A negative assertion keeps a second flag per subject item after the used ones: it was cut short with no
+        // difference, so it may still have a match. Fields would grow every matcher, and a positive assertion has no use for them.
+        _used = new bool[run.IsNegative ? subject.Length * 2 : subject.Length];
     }
 
     [RequiresUnreferencedCode(TrimMessages.Equivalency)]
     public static void Run(Comparison run, object?[] subject, object?[] expected)
     {
-        var matcher = new AnyOrderMatcher(run, subject) { _exactNumbers = SingleNumericType(subject, expected), _cutsBefore = run.CutCount };
+        var matcher = new AnyOrderMatcher(run, subject) { _exactNumbers = SingleNumericType(subject, expected) };
+        var outerList = run.BeginList();
         List<int>? open = null;
         for (var i = 0; i < expected.Length && !run.Stop; i++)
         {
@@ -38,7 +38,7 @@ internal sealed class AnyOrderMatcher
             matcher._cheap = run.CapReached;
             var match = i < subject.Length && !matcher._used[i] && matcher.Try(i, item, i)
                 ? i
-                : run.ItemIsOpen(matcher._cutsBefore) ? -1 : matcher.Find(item, i);
+                : run.ItemIsOpen() ? -1 : matcher.Find(item, i);
             if (match < 0)
             {
                 if (run.ReportNotFound(i, item))
@@ -56,6 +56,8 @@ internal sealed class AnyOrderMatcher
         {
             matcher.ProveUnmatched(expected, open);
         }
+
+        run.EndList(outerList);
     }
 
     // For a negative assertion. Some expected items may match a pair that was cut short. A subject item left over that
@@ -65,7 +67,7 @@ internal sealed class AnyOrderMatcher
     {
         for (var j = 0; j < _subject.Length; j++)
         {
-            if (_used[j] || (_possible is not null && _possible[j]))
+            if (_used[j] || _used[_subject.Length + j])
             {
                 continue;
             }
@@ -100,7 +102,7 @@ internal sealed class AnyOrderMatcher
 
         if (_run.LastProbeInconclusive)
         {
-            (_possible ??= new bool[_subject.Length])[node] = true;
+            _used[_subject.Length + node] = true;
         }
 
         return false;
@@ -327,7 +329,7 @@ internal sealed class AnyOrderMatcher
         if (hashIndex.Buckets.TryGetValue(hash, out var bucket))
         {
             var match = Walk(ref hashIndex.Heads[bucket], hashIndex.Next, item, index);
-            if (match >= 0 || _run.ItemIsOpen(_cutsBefore))
+            if (match >= 0 || _run.ItemIsOpen())
             {
                 return match;
             }
@@ -368,7 +370,7 @@ internal sealed class AnyOrderMatcher
                     return node;
                 }
 
-                if (_run.ItemIsOpen(_cutsBefore))
+                if (_run.ItemIsOpen())
                 {
                     return -1;
                 }
@@ -397,7 +399,7 @@ internal sealed class AnyOrderMatcher
                 return j;
             }
 
-            if (_run.ItemIsOpen(_cutsBefore))
+            if (_run.ItemIsOpen())
             {
                 return -1;
             }
