@@ -2947,4 +2947,41 @@ public class EquivalencyTests
         new FormatterTests.RecordStructWithGenericPrintMembers(1).Should().BeEquivalentTo(new FormatterTests.RecordStructWithGenericPrintMembers(1));
         Assert.Throws<VouchException>(() => new FormatterTests.RecordStructWithGenericPrintMembers(1).Should().BeEquivalentTo(new FormatterTests.RecordStructWithGenericPrintMembers(2)));
     }
+
+    public class NineMembers
+    {
+        public NineMembers? A { get; set; }
+        public NineMembers? B { get; set; }
+        public NineMembers? C { get; set; }
+        public NineMembers? D { get; set; }
+        public NineMembers? E { get; set; }
+        public NineMembers? F { get; set; }
+        public NineMembers? G { get; set; }
+        public NineMembers? H { get; set; }
+        public NineMembers? I { get; set; }
+        public int Leaf { get; set; }
+        public int Tail { get; set; }
+    }
+
+    private static NineMembers NineMembersTower(int leaf, int tail)
+    {
+        var node = new NineMembers { Leaf = leaf };
+        for (var level = 0; level < 10; level++)
+        {
+            node = new NineMembers { A = node, B = node, C = node, D = node, E = node, F = node, G = node, H = node, I = node };
+        }
+
+        node.Tail = tail;
+        return node;
+    }
+
+    // Nine members that hold the same child, ten levels deep, count one differing leaf 3,486,784,401 times. The count
+    // stopped at int.MaxValue, the next difference (Tail, read after the nine members) wrapped it below zero, and the
+    // assertion passed.
+    [Fact]
+    public void A_difference_after_more_than_int_MaxValue_differences_still_fails()
+    {
+        var ex = Assert.Throws<VouchException>(() => NineMembersTower(1, 1).Should().BeEquivalentTo(NineMembersTower(2, 2)));
+        Assert.Contains("more differences", ex.Message);
+    }
 }
