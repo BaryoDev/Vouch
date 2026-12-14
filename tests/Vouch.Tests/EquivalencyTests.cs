@@ -2119,6 +2119,462 @@ public class EquivalencyTests
         Assert.Throws<ArgumentException>(() => options.ComparingByMembers<int>());
     }
 
+    public class CyNode { public string Name = ""; public CyNode? Parent; public CyNode? Child; }
+
+    // Value is read before Bad, and it throws only on the subject side of a pair whose subject is bad.
+    public class Flaky { public bool Bad; public int Value => Bad ? throw new InvalidOperationException("nope") : 1; }
+
+    public class NineWide { public object? A, B, C, D, E, F, G, H, I; public string? Z; }
+
+    private static CyNode Family(string name = "x")
+    {
+        var parent = new CyNode { Name = name };
+        parent.Child = new CyNode { Name = "c", Parent = parent };
+        return parent;
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_a_cyclic_reference()
+    {
+        var xs = new[] { Family() };
+        Assert.Equal(
+            "Expected xs not to be equivalent to [CyNode { Name = \"x\", Parent = null, Child = CyNode { Name = \"c\", Parent = <cycle CyNode>, Child = null } }], but the two could not be compared to the end: [0].Child.Parent is a cyclic reference.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { Family() })));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_the_depth_limit()
+    {
+        var xs = new[] { Chain(15) };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Next.Next.Next.Next.Next.Next.Next.Next.Next.Next is nested deeper than 10 levels.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { Chain(15) })));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_a_member_that_threw()
+    {
+        var xs = new[] { new ThrowingGetter() };
+        Assert.Equal(
+            "Expected xs not to be equivalent to [ThrowingGetter { Value = <threw InvalidOperationException> }], but the two could not be compared to the end: [0].Value threw InvalidOperationException: nope.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { new ThrowingGetter() })));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_still_passes_when_a_difference_is_found_before_the_cycle()
+    {
+        new[] { Family("x") }.Should().NotBeEquivalentTo(new[] { Family("y") });
+        new[] { Family("x") }.Should().NotContainEquivalentOf(Family("y"));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_with_cycles_ignored_reports_equal_cyclic_graphs_as_equivalent()
+    {
+        var xs = new[] { Family() };
+        Assert.EndsWith(", but it was.", Message(() => xs.Should().NotBeEquivalentTo(new[] { Family() }, o => o.IgnoringCyclicReferences())));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_reports_equivalent_when_every_item_found_a_match_it_could_walk()
+    {
+        // The good expectation meets the bad subject first and its getter throws. Both items then match the other one in full.
+        var xs = new[] { new Flaky { Bad = true }, new Flaky() };
+        Assert.EndsWith(", but it was.", Message(() => xs.Should().NotBeEquivalentTo(new object[] { new Flaky(), new { Bad = true } })));
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_does_not_pass_on_a_cyclic_reference()
+    {
+        var xs = new[] { new CyNode { Name = "other" }, Family() };
+        Assert.Equal(
+            "Expected xs not to contain an item equivalent to CyNode { Name = \"x\", Parent = null, Child = CyNode { Name = \"c\", Parent = <cycle CyNode>, Child = null } }, but the item at index 1 could not be compared to the end: Child.Parent is a cyclic reference.",
+            Message(() => xs.Should().NotContainEquivalentOf(Family())));
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_does_not_pass_on_the_depth_limit_or_a_member_that_threw()
+    {
+        var chains = new[] { Chain(15) };
+        Assert.EndsWith(
+            ", but the item at index 0 could not be compared to the end: Next.Next.Next.Next.Next.Next.Next.Next.Next.Next.Next is nested deeper than 10 levels.",
+            Message(() => chains.Should().NotContainEquivalentOf(Chain(15))));
+        var throwers = new[] { new ThrowingGetter() };
+        Assert.EndsWith(
+            ", but the item at index 0 could not be compared to the end: Value threw InvalidOperationException: nope.",
+            Message(() => throwers.Should().NotContainEquivalentOf(new ThrowingGetter())));
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_names_an_equivalent_item_before_one_it_could_not_compare()
+    {
+        var xs = new[] { new Flaky { Bad = true }, new Flaky() };
+        Assert.EndsWith(", but found one at index 1.", Message(() => xs.Should().NotContainEquivalentOf(new Flaky())));
+    }
+
+    // Parent and Child are read before Name, so the cycle is met before the member that differs.
+    public class BackFirst { public BackFirst? Parent; public BackFirst? Child; public string Name = ""; }
+
+    private static BackFirst BackFirstFamily(string name)
+    {
+        var parent = new BackFirst { Name = name };
+        parent.Child = new BackFirst { Name = "c", Parent = parent };
+        return parent;
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_passes_when_a_difference_follows_a_cyclic_reference()
+    {
+        new[] { BackFirstFamily("x") }.Should().NotBeEquivalentTo(new[] { BackFirstFamily("y") });
+    }
+
+    [Fact]
+    public void NotContainEquivalentOf_passes_when_a_difference_follows_a_cyclic_reference()
+    {
+        new[] { BackFirstFamily("x") }.Should().NotContainEquivalentOf(BackFirstFamily("y"));
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_pass_on_a_cyclic_reference_declared_before_every_other_member()
+    {
+        var xs = new[] { BackFirstFamily("x") };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Child.Parent is a cyclic reference.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { BackFirstFamily("x") })));
+    }
+
+    // P throws when the object is the subject and Bad is set. Bad is internal, so only P tells it apart.
+    public class Thrower
+    {
+        public string Name = "";
+        internal bool Bad;
+        public string P => Bad ? throw new InvalidOperationException("boom") : Name;
+    }
+
+    public class ThrowersThenTail { public List<Thrower> Items = []; public string Tail = ""; }
+
+    public class TailThenThrowers { public string Tail = ""; public List<Thrower> Items = []; }
+
+    private static Thrower[] OneBadOneGood() => [new Thrower { Name = "a", Bad = true }, new Thrower { Name = "a" }];
+
+    [Fact]
+    public void NotBeEquivalentTo_and_NotContainEquivalentOf_pass_when_an_item_that_could_not_be_compared_is_followed_by_a_plain_difference()
+    {
+        // No item of the subject list is known to match the second expected one, but the first could not be compared to the end.
+        // The difference in Tail does not depend on that.
+        var subject = new ThrowersThenTail { Items = [.. OneBadOneGood()], Tail = "q" };
+        var expected = new ThrowersThenTail { Items = [new Thrower { Name = "a" }, new Thrower { Name = "a" }], Tail = "r" };
+        new[] { subject }.Should().NotBeEquivalentTo(new[] { expected });
+        new[] { subject }.Should().NotContainEquivalentOf(expected);
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_passes_with_a_cut_item_and_a_differing_item_in_either_order()
+    {
+        new[] { BackFirstFamily("x"), new BackFirst { Name = "a" } }.Should()
+            .NotBeEquivalentTo(new[] { BackFirstFamily("x"), new BackFirst { Name = "b" } });
+        new[] { new BackFirst { Name = "a" }, BackFirstFamily("x") }.Should()
+            .NotBeEquivalentTo(new[] { new BackFirst { Name = "b" }, BackFirstFamily("x") });
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_passes_with_a_cut_list_and_a_differing_member_in_either_order()
+    {
+        var tailFirstCut = new TailThenThrowers { Tail = "q", Items = [.. OneBadOneGood()] };
+        var tailFirstOther = new TailThenThrowers { Tail = "r", Items = [new Thrower { Name = "a" }, new Thrower { Name = "a" }] };
+        new[] { tailFirstCut }.Should().NotBeEquivalentTo(new[] { tailFirstOther });
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_does_not_hold_one_items_cut_against_the_next_item()
+    {
+        // The first expected item is compared with the bad subject first, which is cut short, and then matches the good one.
+        // The second expected item has no match, and that is a plain difference.
+        var subject = new[] { new Thrower { Name = "a", Bad = true }, new Thrower { Name = "a" } };
+        var expected = new[] { new Thrower { Name = "a" }, new Thrower { Name = "z" } };
+        subject.Should().NotBeEquivalentTo(expected);
+    }
+
+    [Fact]
+    public void NotBeEquivalentTo_still_fails_when_the_only_cut_item_has_no_match_and_nothing_else_differs()
+    {
+        var subject = new ThrowersThenTail { Items = [.. OneBadOneGood()], Tail = "q" };
+        var expected = new ThrowersThenTail { Items = [new Thrower { Name = "a" }, new Thrower { Name = "a" }], Tail = "q" };
+        var xs = new[] { subject };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Items[1].P threw InvalidOperationException: boom.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { expected })));
+    }
+
+    public class CyKid { public string Name = ""; public List<CyKid> Kids = []; public CyKid? Back; }
+
+    // Every node holds the same child nine times, so the graph is 9^levels paths wide, and the bottom node points back at the top.
+    private static CyKid CyKids(string leaf, int levels)
+    {
+        var deepest = new CyKid { Name = leaf };
+        var node = deepest;
+        for (var i = 0; i < levels; i++)
+        {
+            var parent = new CyKid { Name = "n" };
+            for (var k = 0; k < 9; k++)
+            {
+                parent.Kids.Add(node);
+            }
+
+            node = parent;
+        }
+
+        deepest.Back = node;
+        return node;
+    }
+
+    [Fact]
+    public void Negative_assertions_on_a_shared_cyclic_list_graph_take_linear_time()
+    {
+        // Each pair that was cut short has to be settled like any other, or every path to it is walked again: about 13 s at 4 levels.
+        var sw = Stopwatch.StartNew();
+        var same = new[] { CyKids("x", 4) };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Kids[0].Kids[0].Kids[0].Kids[0].Back is a cyclic reference.",
+            Message(() => same.Should().NotBeEquivalentTo(new[] { CyKids("x", 4) })));
+        Assert.EndsWith(
+            ", but the item at index 0 could not be compared to the end: Kids[0].Kids[0].Kids[0].Kids[0].Back is a cyclic reference.",
+            Message(() => same.Should().NotContainEquivalentOf(CyKids("x", 4))));
+        same.Should().NotBeEquivalentTo(new[] { CyKids("y", 4) });
+        same.Should().NotContainEquivalentOf(CyKids("y", 4));
+        Assert.True(sw.ElapsedMilliseconds < 5_000);
+    }
+
+    public sealed class SelfCell
+    {
+        private readonly string _name;
+        private readonly ReadCount? _reads;
+
+        public SelfCell(string name, ReadCount? reads = null)
+        {
+            _name = name;
+            _reads = reads;
+            Self = this;
+        }
+
+        public string Name
+        {
+            get
+            {
+                if (_reads is not null)
+                {
+                    _reads.Reads++;
+                }
+
+                return _name;
+            }
+        }
+
+        public SelfCell? Self;
+    }
+
+    // Both expected items can only match the subject's "a", which is cut short by its cycle. "z" matches neither,
+    // so the lists differ whatever "a" turns out to be.
+    [Fact]
+    public void NotBeEquivalentTo_passes_when_a_subject_item_matches_no_expected_item_and_the_others_were_cut_short()
+    {
+        new[] { new SelfCell("a"), new SelfCell("z") }.Should().NotBeEquivalentTo(new[] { new SelfCell("a"), new SelfCell("a") });
+        new[] { new SelfCell("z"), new SelfCell("a") }.Should().NotBeEquivalentTo(new[] { new SelfCell("a"), new SelfCell("a") });
+        var xs = new[] { new SelfCell("a"), new SelfCell("z") };
+        Assert.EndsWith(
+            ", but the two could not be compared to the end: [0].Self is a cyclic reference.",
+            Message(() => xs.Should().NotBeEquivalentTo(new[] { new SelfCell("z"), new SelfCell("a") })));
+    }
+
+    // Once one item was cut short the list can no longer be equivalent, so each later item stops at the first pair it
+    // may match. Trying every item against every other read Name about 2 million times for 1,000 items.
+    [Fact]
+    public void NotBeEquivalentTo_on_identical_self_cyclic_items_reads_each_item_a_few_times()
+    {
+        var reads = new ReadCount();
+        SelfCell[] Cells() => Enumerable.Range(0, 1_000).Select(_ => new SelfCell("x", reads)).ToArray();
+        var xs = Cells();
+        var expected = Cells();
+        var msg = Bounded(() => Message(() => xs.Should().NotBeEquivalentTo(expected)));
+        Assert.EndsWith(", but the two could not be compared to the end: [0].Self is a cyclic reference.", msg);
+        Assert.InRange(reads.Reads, 1, 10_000);
+    }
+
+    public class Reach { public string Name = ""; public Reach? Next; public Reach? Other; }
+
+    // P is met first at the end of a long Next chain, where the depth limit cuts it short, and then right under the
+    // root through Other, where the leaf that differs is in reach. A cut found deep says nothing about a shallower visit.
+    [Fact]
+    public void Pair_cut_by_the_depth_limit_deep_down_is_walked_again_where_it_is_shallower()
+    {
+        static Reach Build(string leaf)
+        {
+            var q = new Reach { Name = leaf };
+            for (var i = 0; i < 3; i++)
+            {
+                q = new Reach { Name = "q", Next = q };
+            }
+
+            var p = new Reach { Name = "P", Next = q };
+            var tail = p;
+            for (var i = 0; i < 5; i++)
+            {
+                tail = new Reach { Name = "c", Next = tail };
+            }
+
+            return new Reach { Name = "R", Next = tail, Other = p };
+        }
+
+        new[] { Build("a") }.Should().NotBeEquivalentTo(new[] { Build("b") });
+        new[] { Build("a") }.Should().NotBeEquivalentTo(new[] { Build("b") }, o => o.WithStrictOrdering());
+        new[] { Build("a") }.Should().NotContainEquivalentOf(Build("b"));
+    }
+
+    public sealed class CutBelow
+    {
+        private readonly ReadCount? _reads;
+
+        public CutBelow(ReadCount? reads = null) => _reads = reads;
+
+        public int V
+        {
+            get
+            {
+                if (_reads is not null)
+                {
+                    _reads.Reads++;
+                }
+
+                return 1;
+            }
+        }
+
+        public CutBelow? First;
+        public CutBelow? Second;
+        public CutBelow? Loop;
+        public object? Tail;
+    }
+
+    // P holds a cycle, so it is cut short where it is first met, right under the root. Met again three levels further
+    // down, it can only be cut sooner, so it is not walked again. Tail differs and is read last, as it is not declared
+    // as a scalar.
+    [Fact]
+    public void Pair_cut_short_is_not_walked_again_where_it_is_deeper()
+    {
+        var reads = new ReadCount();
+        CutBelow Build(string tail)
+        {
+            var p = new CutBelow(reads);
+            p.Loop = p;
+            var chain = new CutBelow { Second = new CutBelow { Second = new CutBelow { Second = p } } };
+            return new CutBelow { First = p, Second = chain, Tail = tail };
+        }
+
+        new[] { Build("a") }.Should().NotBeEquivalentTo(new[] { Build("b") }, o => o.WithStrictOrdering());
+        Assert.Equal(2, reads.Reads);
+    }
+
+    public sealed class Member
+    {
+        private readonly ReadCount _reads;
+        private readonly string _name;
+
+        public Member(string name, ReadCount reads)
+        {
+            _name = name;
+            _reads = reads;
+        }
+
+        public string Name
+        {
+            get
+            {
+                _reads.Reads++;
+                return _name;
+            }
+        }
+
+        public Team? Owner;
+        public int Id;
+    }
+
+    public sealed class Team { public List<Member> Members = []; public Team? Up; }
+
+    // Every item holds the same cyclic team, whose list holds every item, and the Id that tells them apart is read after
+    // the team. Each item was compared on its own and walked the whole team again: 1,000,999 reads of Name for 500.
+    [Fact]
+    public void NotContainEquivalentOf_walks_a_shared_cyclic_owner_once_for_all_items()
+    {
+        const int n = 500;
+        var reads = new ReadCount();
+        Member[] Members()
+        {
+            var team = new Team();
+            team.Up = team;
+            for (var i = 0; i < n; i++)
+            {
+                team.Members.Add(new Member("n", reads) { Owner = team, Id = i });
+            }
+
+            return [.. team.Members];
+        }
+
+        var xs = Members();
+        var other = Members();
+        var msg = Bounded(() => Message(() => xs.Should().NotContainEquivalentOf(other[^1])));
+        Assert.EndsWith($", but the item at index {n - 1} could not be compared to the end: Owner.Members[0].Owner is a cyclic reference.", msg);
+        Assert.InRange(reads.Reads, 1, 10 * n);
+    }
+
+    [Fact]
+    public void Difference_count_stops_at_the_cap_and_the_assertion_still_fails()
+    {
+        // Nine members hold the same child for ten levels, so the one differing leaf is counted 9^10 times,
+        // more than an int holds. The root member read after that used to wrap the count below zero.
+        static NineWide Nine(int leaf, string root)
+        {
+            object node = new NineWide { A = leaf };
+            for (var i = 0; i < 10; i++)
+            {
+                node = new NineWide { A = node, B = node, C = node, D = node, E = node, F = node, G = node, H = node, I = node };
+            }
+
+            var top = (NineWide)node;
+            top.Z = root;
+            return top;
+        }
+
+        var subject = Nine(1, "left");
+        var message = Message(() => subject.Should().BeEquivalentTo(Nine(2, "right")));
+        Assert.StartsWith("Expected subject to be equivalent to the expected NineWide, but:\n  A.A.A.A.A.A.A.A.A.A.A was 1, expected 2.", message);
+        Assert.EndsWith("\n  ... and 2147483637 more differences", message);
+    }
+
+    [Fact]
+    public void Equal_pairs_are_still_settled_after_the_difference_count_hits_the_cap()
+    {
+        // The first member hits the cap. The second is a large graph that is equal, and it must still be
+        // settled pair by pair. Walking it again for every path is 9^8 visits, about half a minute.
+        static NineWide Nine(int leaf, int levels)
+        {
+            object node = new NineWide { A = leaf };
+            for (var i = 0; i < levels; i++)
+            {
+                node = new NineWide { A = node, B = node, C = node, D = node, E = node, F = node, G = node, H = node, I = node };
+            }
+
+            return (NineWide)node;
+        }
+
+        var subject = new FanTail { First = Nine(1, 10), Last = Nine(5, 8) };
+        var expected = new FanTail { First = Nine(2, 10), Last = Nine(5, 8) };
+        var sw = Stopwatch.StartNew();
+        var message = Message(() => subject.Should().BeEquivalentTo(expected));
+        Assert.True(sw.ElapsedMilliseconds < 10_000);
+        Assert.Contains("First.A", message);
+        Assert.DoesNotContain("Last", message);
+    }
+
+    public class FanTail { public object? First; public object? Last; }
     public sealed class CountedLeaf
     {
         private readonly ReadCount _reads;
