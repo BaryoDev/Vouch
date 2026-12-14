@@ -287,4 +287,15 @@ public class DictionaryAssertionsTests
             "Expected subject to equal [[\"a\"] = 1, [\"B\"] = 1], but it differs:\n  unexpected key \"b\" with value 1",
             Message(() => subject.Should().Equal(expected)));
     }
+
+    // FrozenDictionary shows its comparer, so Equal agrees with BeEquivalentTo.
+    [Fact]
+    public void Equal_finds_keys_in_another_case_in_a_frozen_dictionary()
+    {
+        var subject = System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(IgnoreCase("content-type"), StringComparer.OrdinalIgnoreCase);
+        var expected = new Dictionary<string, int> { ["Content-Type"] = 1 };
+        subject.Should().Equal(expected);
+        subject.Should().BeEquivalentTo(expected);
+        Assert.Throws<VouchException>(() => subject.Should().NotEqual(expected));
+    }
 }
